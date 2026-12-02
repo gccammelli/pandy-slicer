@@ -3,10 +3,10 @@
 # The base is fixed here (not Home Assistant's BUILD_FROM): Bambu Studio's AppImage needs a glibc distribution.
 FROM ubuntu:26.04
 
-ARG BAMBU_VERSION=02.09.01.70
-ARG BAMBU_ASSET=BambuStudio_ubu24-v02.09.01.70-20261103183404.AppImage
+ARG BAMBU_VERSION=02.09.02.62
+ARG BAMBU_ASSET=BambuStudio_ubu24-v02.09.02.62-20261124164959.AppImage
 # The asset's SHA-256 as GitHub reports it (the release API's "digest"): a swapped download fails the build.
-ARG BAMBU_SHA256=668dabb1be53c758189ed6bc89935285dea5e0af46216546b1bafd6882e9aff0
+ARG BAMBU_SHA256=01a9d25179df6495ecb3d402628232b31a10cff1f8991f052988383adf680eea
 
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         ca-certificates curl python3 \
