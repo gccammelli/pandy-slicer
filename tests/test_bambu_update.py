@@ -57,5 +57,24 @@ class BambuUpdateTest(unittest.TestCase):
         self.assertNotEqual(0, p.returncode)
 
 
+
+class RequestAuthTest(unittest.TestCase):
+    def load(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("bambu_update", SCRIPT)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m
+
+    def test_sends_the_token_when_set(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "t0k"}):
+            self.assertEqual("Bearer t0k", self.load().request().get_header("Authorization"))
+
+    def test_anonymous_without_a_token(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(self.load().request().get_header("Authorization"))
+
 if __name__ == "__main__":
     unittest.main()

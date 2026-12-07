@@ -5,6 +5,7 @@ the Dockerfile, bumps the add-on's patch version and adds a changelog entry. Pri
 "addon=<new add-on version>" (for $GITHUB_OUTPUT) when it changed something, nothing when already current.
 """
 import json
+import os
 import re
 import sys
 import urllib.request
@@ -17,11 +18,19 @@ CHANGELOG = f"{ROOT}/pandy_slicer/CHANGELOG.md"
 ASSET = re.compile(r"BambuStudio_(?:ubuntu24\.04|ubu24)[-_]v[\d.]+-\d+\.AppImage")
 
 
+def request():
+    """The releases request; authenticated when GITHUB_TOKEN is set (anonymous calls from runners hit the rate limit)."""
+    req = urllib.request.Request("https://api.github.com/repos/bambulab/BambuStudio/releases/latest")
+    if os.environ.get("GITHUB_TOKEN"):
+        req.add_header("Authorization", "Bearer " + os.environ["GITHUB_TOKEN"])
+    return req
+
+
 def latest(path):
     if path:
         with open(path) as f:
             return json.load(f)
-    with urllib.request.urlopen("https://api.github.com/repos/bambulab/BambuStudio/releases/latest", timeout=30) as r:
+    with urllib.request.urlopen(request(), timeout=30) as r:
         return json.load(r)
 
 
