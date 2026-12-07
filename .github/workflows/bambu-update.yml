@@ -23,6 +23,8 @@ jobs:
           python-version: "3.12"
       - name: Newer Bambu Studio?
         id: bump
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: python .github/scripts/bambu_update.py >> "$GITHUB_OUTPUT"
       # Any pull request for this version, even a closed one (a version deliberately skipped), means it's handled.
       - name: Already proposed?
