@@ -59,6 +59,9 @@ MAX_NOZZLE, MAX_BED, MAX_CHAMBER = 350, 120, 65
 # Open connections at once: one slices, the others wait their turn or get "busy".
 MAX_CONNECTIONS = 4
 SLICE_TIMEOUT = int(os.environ.get("PANDY_SLICER_TIMEOUT", "900"))
+# How long the printer may stay silent while a file is being stored on it. It often never confirms the transfer, so this is
+# also how long a finished upload waits before the stored size is checked instead.
+TRANSFER_TIMEOUT = 30
 LOCK = threading.Lock()
 
 def number(group, key, label, unit, minimum, maximum, integer=False):
@@ -662,16 +665,60 @@ def printer_context(serial: str):
     return ctx
 
 
-def upload(ip: str, serial: str, code: str, name: str, data: bytes) -> str:
+def _ftps(ip: str, serial: str, code: str, timeout: float):
+    """A logged-in FTPS session on the printer, after checking its certificate is for [serial]."""
     ftp = ImplicitFtps(context=printer_context(serial))
     ftp.connect(ip, 990, timeout=20)
     cn = dict(x[0] for x in ftp.sock.getpeercert()["subject"]).get("commonName", "")
     if cn.upper() != serial.upper():
         raise RuntimeError(f"That printer's certificate is for {cn}, not {serial}")
+    # Connecting is quick or not at all, but the printer writes the file to its flash before it confirms the transfer,
+    # which can take longer than 20 s.
+    ftp.timeout = timeout
+    ftp.sock.settimeout(timeout)
     ftp.login("bblp", code)
     ftp.prot_p()
-    ftp.storbinary(f"STOR /cache/{name}", io.BytesIO(data))
-    ftp.quit()
+    return ftp
+
+
+def _stored_size(ip: str, serial: str, code: str, path: str, expected: int, tries: int = 10):
+    """The size of [path] on the printer, asked over a fresh session until it is [expected] (the printer may still be
+    writing it); the last size seen, or None if it couldn't be told."""
+    size = None
+    for _ in range(tries):
+        time.sleep(3)
+        try:
+            ftp = _ftps(ip, serial, code, 30)
+            try:
+                size = ftp.size(path)
+            finally:
+                ftp.close()
+            if size == expected:
+                break
+        except (OSError, ftplib.Error) as e:
+            print(f"Asking the printer for the size of {path}: {type(e).__name__}: {e}")
+    return size
+
+
+def upload(ip: str, serial: str, code: str, name: str, data: bytes) -> str:
+    path = f"/cache/{name}"
+    ftp = _ftps(ip, serial, code, TRANSFER_TIMEOUT)
+    try:
+        ftp.storbinary(f"STOR {path}", io.BytesIO(data))
+    except (OSError, ftplib.Error) as e:
+        # The printer sometimes writes the whole file and then drops the session instead of confirming it. Trust the
+        # file, not the confirmation: it counts only if it is there with exactly the size that was sent.
+        print(f"The printer ended the transfer with {type(e).__name__}: {e}; checking what it stored")
+        ftp.close()
+        size = _stored_size(ip, serial, code, path, len(data))
+        if size != len(data):
+            raise
+        print(f"{path} is on the printer in full ({size} bytes)")
+        return f"cache/{name}"
+    try:
+        ftp.quit()
+    except (OSError, ftplib.Error):  # the file is already there; a slow goodbye isn't a failure
+        ftp.close()
     return f"cache/{name}"
 
 
