@@ -21,14 +21,18 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
 RUN curl -fsSL -o /tmp/bs.AppImage "https://github.com/bambulab/BambuStudio/releases/download/v${BAMBU_VERSION}/${BAMBU_ASSET}" \
     && echo "${BAMBU_SHA256}  /tmp/bs.AppImage" | sha256sum -c - \
     && chmod +x /tmp/bs.AppImage && cd /opt && /tmp/bs.AppImage --appimage-extract >/dev/null \
-    && mv squashfs-root bambu-studio && rm /tmp/bs.AppImage
+    && mv squashfs-root bambu-studio && rm /tmp/bs.AppImage \
+    && chmod -R a+rX /opt/bambu-studio
 
 ENV LANG=en_US.UTF-8 BAMBU_STUDIO=/opt/bambu-studio/AppRun PANDY_SLICER_PORT=8737
 COPY server.py /server.py
 COPY certs /certs
+COPY entrypoint.sh /entrypoint.sh
 # Untrusted projects are parsed by Bambu Studio, so it runs as an unprivileged user. It writes the merged printer
 # presets into its own profile folders, so those belong to that user.
-RUN useradd --system --create-home --uid 10001 pandy && chown -R pandy /opt/bambu-studio/resources/profiles
-USER pandy
+RUN useradd --system --create-home --uid 10001 pandy && chown -R pandy /opt/bambu-studio/resources/profiles \
+    && chmod +x /entrypoint.sh
+# Not `USER pandy`: Home Assistant writes /data/options.json as root, mode 600, so the entrypoint reads it first and
+# only then drops to the unprivileged user.
 EXPOSE 8737
-CMD ["python3", "-u", "/server.py"]
+CMD ["/entrypoint.sh"]

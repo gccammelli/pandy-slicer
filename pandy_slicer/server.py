@@ -44,9 +44,10 @@ BAMBU = os.environ.get("BAMBU_STUDIO", "/opt/bambu-studio/AppRun")
 PORT = int(os.environ.get("PANDY_SLICER_PORT", "8737"))
 TOKEN = os.environ.get("PANDY_SLICER_TOKEN", "").strip()
 # As a Home Assistant add-on, the token is set in the add-on's Configuration tab.
-if os.path.exists("/data/options.json"):
+OPTIONS = os.environ.get("PANDY_OPTIONS", "/data/options.json")
+if os.path.exists(OPTIONS):
     try:
-        with open("/data/options.json") as _f:
+        with open(OPTIONS) as _f:
             TOKEN = (json.load(_f).get("token") or TOKEN).strip()
     except (OSError, ValueError) as _e:  # without the token, only ingress is let in
         print(f"Couldn't read the add-on options: {_e}")
