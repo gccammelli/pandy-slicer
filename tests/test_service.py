@@ -259,6 +259,14 @@ class ServerTest(unittest.TestCase):
             self.assertTrue(http.slots.acquire(blocking=False))
             http.slots.release()
 
+    def test_startup_reads_options_from_the_path_the_entrypoint_hands_over(self):
+        # Home Assistant writes /data/options.json as root, mode 600: the entrypoint copies it for the unprivileged user.
+        opener = unittest.mock.mock_open(read_data='{"token":"copied"}')
+        with patch.dict("os.environ", {"PANDY_OPTIONS": "/run/pandy/options.json"}), patch("os.path.exists", return_value=True), patch("builtins.open", opener), patch("subprocess.run", return_value=SimpleNamespace(stdout="BambuStudio-2.7.0.11")), patch("http.server.ThreadingHTTPServer.__init__", return_value=None), patch("http.server.ThreadingHTTPServer.serve_forever"):
+            namespace = runpy.run_path(server.__file__, run_name="__main__")
+        opener.assert_any_call("/run/pandy/options.json")
+        self.assertEqual("copied", namespace["TOKEN"])
+
     def test_startup_loads_addon_options_and_starts_server(self):
         for content in ['{"token":" addon "}', "invalid"]:
             with self.subTest(content=content), patch("os.path.exists", return_value=True), patch("builtins.open", unittest.mock.mock_open(read_data=content)), patch("subprocess.run", return_value=SimpleNamespace(stdout="BambuStudio-2.7.0.11")), patch("http.server.ThreadingHTTPServer.__init__", return_value=None), patch("http.server.ThreadingHTTPServer.serve_forever") as serve:
