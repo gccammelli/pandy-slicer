@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.4
+
+- Bambu Studio 02.09.02.65.
+
 ## 1.5.3
 
 - Minimal or script-generated 3MF projects that name Bambu presets in `project_settings.config` without carrying every
