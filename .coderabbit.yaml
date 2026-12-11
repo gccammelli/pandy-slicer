@@ -1,0 +1,60 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit reviews pull requests from outside contributors. The maintainer's own pull requests and the automated ones
+# (Bambu Studio updates, Dependabot) have their own review and are skipped; ask for one with `@coderabbitai review`.
+language: en-GB
+tone_instructions: "Be brief and plain. Report only real defects with a concrete failure case. No praise, no style nits."
+reviews:
+  profile: quiet
+  auto_review:
+    enabled: true
+    drafts: false
+    ignore_usernames:
+      - gccammelli
+      - "dependabot[bot]"
+      - dependabot
+      - "github-actions[bot]"
+  # Nothing is posted on a skipped pull request, and CodeRabbit never gates a merge.
+  review_status: false
+  review_progress: false
+  commit_status: false
+  fail_commit_status: false
+  # The description and title stay as the author wrote them.
+  high_level_summary: false
+  collapse_walkthrough: true
+  changed_files_summary: false
+  sequence_diagrams: false
+  estimate_code_review_effort: false
+  assess_linked_issues: false
+  related_issues: false
+  related_prs: false
+  suggested_labels: false
+  auto_apply_labels: false
+  suggested_reviewers: false
+  auto_assign_reviewers: false
+  in_progress_fortune: false
+  poem: false
+  enable_prompt_for_ai_agents: false
+  path_filters:
+    - "!pandy_slicer/certs/**"
+  pre_merge_checks:
+    title:
+      mode: "off"
+    description:
+      mode: "off"
+    issue_assessment:
+      mode: "off"
+  finishing_touches:
+    unit_tests:
+      enabled: false
+    fix_ci:
+      enabled: false
+chat:
+  art: false
+  auto_reply: false
+issue_enrichment:
+  auto_enrich:
+    enabled: false
+  planning:
+    enabled: false
+  labeling:
+    auto_apply_labels: false
