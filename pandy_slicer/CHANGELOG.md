@@ -3,6 +3,8 @@
 ## 1.5.4
 
 - Bambu Studio 02.09.02.65.
+- The add-on starts again on Home Assistant installs where it couldn't read its options or run Bambu Studio
+  (`Permission denied` in the log). Thanks to override80.
 
 ## 1.5.3
 
