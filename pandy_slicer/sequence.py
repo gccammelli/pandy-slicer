@@ -180,14 +180,17 @@ def clearance(values: dict):
 
 
 def printable_area(values: dict):
+    """The plate's bounds; any point that is not two finite numbers makes the area unknown, and the plane the plate."""
     pts = []
     for p in values.get("printable_area", "").split(","):
         xy = p.strip().split("x")
         try:
-            if len(xy) == 2:
-                pts.append((float(xy[0]), float(xy[1])))
+            x, y = (float(xy[0]), float(xy[1])) if len(xy) == 2 else (math.nan, math.nan)
         except ValueError:
-            pass
+            x = y = math.nan
+        if not (math.isfinite(x) and math.isfinite(y)):
+            return (-1e9, -1e9, 1e9, 1e9)
+        pts.append((x, y))
     if len(pts) < 3:
         return (-1e9, -1e9, 1e9, 1e9)
     return (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))
@@ -266,6 +269,7 @@ class Walker:
         self.xy_plane = True
         # Inside M622 J... M623: a block the printer runs or skips at print time. Moves in it may not happen.
         self.depth, self.block_xy, self.block_z, self.pre_z = 0, False, False, 0.0
+        self.pre_modes = (True, True, True)
         self.line_no = 0
 
     def bucket(self, label):
@@ -303,6 +307,7 @@ class Walker:
         code, _, comment = raw.partition(";")
         if _:
             self.comment(comment.strip())
+        code = code.split("*", 1)[0]  # a checksum ends the command
         parts = code.split()
         # A line number ("N120 G1 X5*71") goes, with its checksum.
         if parts and len(parts[0]) > 1 and parts[0][0] in "Nn" and parts[0][1:].isdigit():
@@ -362,11 +367,15 @@ class Walker:
         elif cmd == "M622":
             if self.depth == 0:
                 self.block_xy, self.block_z, self.pre_z = False, False, self.z
+                self.pre_modes = (self.absolute, self.e_absolute, self.xy_plane)
             self.depth += 1
         elif cmd == "M623":
             if self.depth > 0:
                 self.depth -= 1
                 if self.depth == 0:
+                    if (self.absolute, self.e_absolute, self.xy_plane) != self.pre_modes and self.printing and self.top > LEVEL:
+                        self.report("modes", "", "a block the printer may skip changes the coordinate modes, which Pandy "
+                                                 "then does not know.")
                     if self.block_xy:
                         self.kx = self.ky = False
                     if self.block_z:
@@ -390,7 +399,8 @@ class Walker:
             if "Y" in a:
                 self.ky = False
         elif cmd in TO_BED:
-            if self.printing and self.top > PURGE_HEIGHT:
+            # Any print at all (a first layer too); the start sequence's purge lines only where tall.
+            if self.printing and any(b.max_top > LEVEL and self.counts(b) for b in self.buckets.values()):
                 self.report("bed", "", f"{cmd} drives the nozzle down to the bed after {mm(self.top)} of print is on it.")
             self.lose()
         # A tool change, the AMS's travel points and the first-layer scan move the head themselves: afterwards it is
@@ -408,25 +418,24 @@ class Walker:
 
     def highest_above(self, z):
         found = [b for b in self.buckets.values() if b.max_top > z + LEVEL and self.counts(b)]
-        return max(found, key=lambda b: b.max_top) if found else None
+        # Called only with something printed above z: every deposit recorded counts (low purge lines are not kept).
+        return max(found, key=lambda b: b.max_top)
 
     def lost(self, z_low):
         if not self.printing or self.top <= z_low + LEVEL:
             return
         b = self.highest_above(z_low)
-        if b:
-            self.report("lost", b.label, f"a move from where the head's position is not known reaches Z {mm(z_low)}, "
-                                         f"below {self.name(b.label)} ({mm(b.max_top)} tall).")
+        self.report("lost", b.label, f"a move from where the head's position is not known reaches Z {mm(z_low)}, "
+                                     f"below {self.name(b.label)} ({mm(b.max_top)} tall).")
 
     def anywhere(self, cmd):
         if not self.printing or self.top <= self.z + LEVEL:
             return
         b = self.highest_above(self.z)
-        if b:
-            what = ("The printer's first-layer scan (M976), which moves the head where Pandy cannot follow it,"
-                    if cmd == "M976" else f"{cmd} may move the toolhead and")
-            self.report("anywhere", b.label, f"{what} starts with the nozzle at Z {mm(self.z)}, below "
-                                             f"{self.name(b.label)} ({mm(b.max_top)} tall).")
+        what = ("The printer's first-layer scan (M976), which moves the head where Pandy cannot follow it,"
+                if cmd == "M976" else f"{cmd} may move the toolhead and")
+        self.report("anywhere", b.label, f"{what} starts with the nozzle at Z {mm(self.z)}, below "
+                                         f"{self.name(b.label)} ({mm(b.max_top)} tall).")
 
     def move(self, a, arc):
         def target(axis, cur):
@@ -465,13 +474,16 @@ class Walker:
             def on_plate(p):
                 return x0 <= p[0] <= x1 and y0 <= p[1] <= y1
             points = [(nx, ny)] if not known else path if all(map(on_plate, path)) else densify(path)
+            # The start sequence's low purge lines are left out altogether: only its tall deposits count.
+            if not self.printing and top <= PURGE_HEIGHT:
+                points = []
             for p in points:
                 if on_plate(p):
                     b.add(top, p)
                     self.top = max(self.top, top)
         self.x, self.y, self.z = nx, ny, nz
-        if ev is not None and self.e_absolute:
-            self.e = ev
+        if ev is not None:  # relative E moves the coordinate on too, for a later switch to absolute E
+            self.e = ev if self.e_absolute else self.e + ev
 
     def arc_points(self, nx, ny, i, j, d, turns):
         cx, cy = self.x + i, self.y + j

@@ -138,6 +138,9 @@ class RulesTest(unittest.TestCase):
         self.assertEqual("Bambu Lab X1 Carbon", sequence.printer_model({"inherits_group": '"a";"Bambu Lab X1 Carbon 0.4 nozzle"'}))
         self.assertIsNone(sequence.printer_model({"inherits_group": '"Mine 0.4 nozzle"'}))
         self.assertEqual((-1e9, -1e9, 1e9, 1e9), sequence.printable_area({"printable_area": "0x0,1x"}))
+        for area in ("NaNx0,256x0,256x256,0x256", "0x0,infx0,256x256,0x256", "0x0,256x0,256x256,0x256,oops", "0x0,256x0"):
+            self.assertEqual((-1e9, -1e9, 1e9, 1e9), sequence.printable_area({"printable_area": area}), area)
+        self.assertEqual((0, 0, 256, 256), sequence.printable_area({"printable_area": "0x0,256x0,256x256,0x256"}))
         self.assertEqual(["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st"], [sequence.ordinal(n) for n in (1, 2, 3, 4, 11, 12, 13, 21)])
         self.assertEqual("12.3 mm", sequence.mm(12.34))
 
@@ -263,6 +266,29 @@ class SecondReviewTest(unittest.TestCase):
         tall = column(height=40)
         self.assertIn("gantry rod", sequence.problems(HEADER + tall + "G1 Z41\nG1 X200 Y50.5\nG1 Z1\n")[0])
         self.assertEqual([], sequence.problems(HEADER + tall + "G1 Z41\nG1 X200 Y51.5\nG1 Z1\n"))
+
+
+class CodeRabbitTest(unittest.TestCase):
+    def test_checksum_on_the_command_word(self):
+        self.assertTrue(any("G28 drives the nozzle down" in p for p in sequence.problems(HEADER + column() + "G1 Z25\nN20 G28*33\n")))
+
+    def test_homing_after_one_first_layer(self):
+        g = HEADER + "; start printing object, unique label id: 1\nG1 X50 Y50 Z0.2\nG1 X60 Y50 E1\n; stop printing object, unique label id: 1\nG28\n"
+        self.assertTrue(any("G28 drives the nozzle down" in p for p in sequence.problems(g)))
+
+    def test_low_purge_lines_stay_out_beside_a_tall_deposit(self):
+        tall = "G1 X230 Y230 Z0.2\n" + "".join(f"G1 Z{k * 0.2:.1f}\nG1 X231 Y230 E0.5\n" for k in range(1, 16))
+        start = HEADER.replace("G1 Z2\n", tall + "G1 X20 Y5 Z0.3\nG1 X100 Y5 E3\nG1 Z2\n")
+        self.assertEqual([], sequence.problems(start + "; CHANGE_LAYER\nG1 X60 Y6 Z0.2\nG1 X61 Y6 E1\n"))
+
+    def test_relative_e_carries_the_extruder_on(self):
+        g = HEADER + column() + "G1 Z21\nG1 X100 Y100\nM83\nG1 E1\nM82\nG1 X100 Y100 Z1\nG1 X25 Y20 E1\n"
+        self.assertFalse(any("the 2nd" in p for p in sequence.problems(g)))
+
+    def test_blocks_that_change_modes(self):
+        base = HEADER + column() + "G1 Z21\nG1 X200 Y200\n"
+        self.assertTrue(any("coordinate modes" in p for p in sequence.problems(base + "M622 J1\nG91\nM623\n")))
+        self.assertEqual([], sequence.problems(base + "M622 J1\nG91\nG1 Z1\nG90\nM623\nG1 X200 Y200 Z22\n"))
 
 
 class ServerTest(unittest.TestCase):
