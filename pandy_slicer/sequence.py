@@ -17,6 +17,7 @@ Printing by layer passes trivially; printing by object passes when the objects a
 travelled between high enough. Clearances are the file's own, made no less safe by the table of Bambu printers.
 Standard library only.
 """
+import io
 import math
 import re
 
@@ -52,7 +53,7 @@ STAY = {
     "G4", "G21", "G29.1", "G29.2", "G90", "G91", "G392",
     "M17", "M18", "M73", "M73.2", "M82", "M83", "M84", "M104", "M105", "M106", "M107", "M109", "M140", "M141", "M142",
     "M190", "M191", "M201", "M201.2", "M203", "M204", "M205", "M220", "M221", "M400", "M412", "M500", "M620", "M620.11",
-    "M621", "M622", "M622.1", "M623", "M624", "M625", "M628", "M629", "M900", "M960", "M971", "M975", "M981", "M991",
+    "M621", "M622.1", "M624", "M625", "M628", "M629", "M900", "M960", "M971", "M975", "M981", "M991",
     "M993", "M1002", "M1003", "M1004", "M1006", "M1007", "M211",
 }
 TO_BED = {"G28", "G29", "G380"}
@@ -161,13 +162,20 @@ def clearance(values: dict):
     """(reach, rod height, lid height, rod distance, nozzle height, printable height): the file's values made no less
     safe by the table (or the most cautious entry, for a printer not in it)."""
     base = KNOWN.get(printer_model(values) or "", CAUTIOUS)
-    out = []
-    for key, b, safer in zip(KEYS, base, SAFER):
+
+    def value(key):
         try:
             v = float(re.split(r"[,;]", values.get(key, ""))[0])
-            out.append(safer(b, v) if math.isfinite(v) and v > 0 else b)
+            return v if math.isfinite(v) and v > 0 else None
         except ValueError:
-            out.append(b)
+            return None
+    out = []
+    for key, b, safer in zip(KEYS, base, SAFER):
+        v = value(key)
+        if key == "extruder_clearance_max_radius":
+            # OrcaSlicer writes the reach as extruder_clearance_radius (Bambu Studio's of that name is smaller).
+            v = max([x for x in (v, value("extruder_clearance_radius")) if x is not None], default=None)
+        out.append(safer(b, v) if v is not None else b)
     return tuple(out)
 
 
@@ -256,6 +264,8 @@ class Walker:
         self.label = ""
         self.printing = self.started = False
         self.xy_plane = True
+        # Inside M622 J... M623: a block the printer runs or skips at print time. Moves in it may not happen.
+        self.depth, self.block_xy, self.block_z, self.pre_z = 0, False, False, 0.0
         self.line_no = 0
 
     def bucket(self, label):
@@ -281,7 +291,8 @@ class Walker:
         return b.label != START or b.max_top > PURGE_HEIGHT
 
     def run(self, gcode):
-        for raw in gcode.split("\n"):
+        for raw in io.StringIO(gcode, newline="\n"):
+            raw = raw.rstrip("\n")
             self.line_no += 1
             if len(self.out) >= MAX_PROBLEMS:
                 break
@@ -293,6 +304,9 @@ class Walker:
         if _:
             self.comment(comment.strip())
         parts = code.split()
+        # A line number ("N120 G1 X5*71") goes, with its checksum.
+        if parts and len(parts[0]) > 1 and parts[0][0] in "Nn" and parts[0][1:].isdigit():
+            parts = parts[1:]
         if not parts:
             return
         cmd = canonical(parts[0].upper())
@@ -302,7 +316,7 @@ class Walker:
             if not m:
                 continue
             try:
-                args[m.group(1).upper()] = float(m.group(2))
+                args[m.group(1).upper()] = float(m.group(2).split("*")[0])
             except ValueError:
                 if not m.group(2):
                     args[m.group(1).upper()] = math.nan
@@ -324,9 +338,13 @@ class Walker:
         if cmd in ("G0", "G1"):
             self.move(a, 0)
         elif cmd in ("G2", "G3"):
-            if not self.xy_plane and self.printing and self.top > PURGE_HEIGHT:
-                self.report("plane", "", f"{cmd} turns an arc outside the XY plane, which Pandy does not follow.")
-            self.move(a, -1 if cmd == "G2" else 1)
+            if self.xy_plane:
+                self.move(a, -1 if cmd == "G2" else 1)
+            else:  # an arc in XZ or YZ is not followed: refused once something is printed, and its path is unknown
+                if self.printing and self.top > LEVEL:
+                    self.report("plane", "", f"{cmd} turns an arc outside the XY plane, which Pandy does not follow.")
+                self.anywhere(cmd)
+                self.lose()
         elif cmd == "G17":
             self.xy_plane = True
         elif cmd in ("G18", "G19"):
@@ -341,7 +359,22 @@ class Walker:
             self.e_absolute = True
         elif cmd == "M83":
             self.e_absolute = False
+        elif cmd == "M622":
+            if self.depth == 0:
+                self.block_xy, self.block_z, self.pre_z = False, False, self.z
+            self.depth += 1
+        elif cmd == "M623":
+            if self.depth > 0:
+                self.depth -= 1
+                if self.depth == 0:
+                    if self.block_xy:
+                        self.kx = self.ky = False
+                    if self.block_z:
+                        self.z, self.kz = min(self.z, self.pre_z), False
         elif cmd == "G92":
+            if ("X" in a or "Y" in a or "Z" in a) and self.printing and self.top > PURGE_HEIGHT:
+                self.report("g92", "", f"G92 moves the coordinates after {mm(self.top)} of print is on it; Pandy cannot "
+                                       "follow the print there.")
             if "E" in a:
                 self.e = a["E"]
             if "X" in a:
@@ -360,13 +393,13 @@ class Walker:
             if self.printing and self.top > PURGE_HEIGHT:
                 self.report("bed", "", f"{cmd} drives the nozzle down to the bed after {mm(self.top)} of print is on it.")
             self.lose()
-        elif cmd.startswith("T") and len(cmd) > 1 and cmd[1:].isdigit():
+        # A tool change, the AMS's travel points and the first-layer scan move the head themselves: afterwards it is
+        # not known in X and Y until a move names them.
+        elif (cmd.startswith("T") and len(cmd) > 1 and cmd[1:].isdigit()) or cmd == "M976" or (cmd == "M620.1" and ("X" in a or "Y" in a)):
             self.anywhere(cmd)
+            self.kx = self.ky = False
         elif cmd == "M620.1":
-            if "X" in a or "Y" in a:
-                self.anywhere(cmd)
-        elif cmd == "M976":
-            self.anywhere(cmd)
+            pass
         elif cmd in STAY:
             pass
         else:
@@ -406,11 +439,15 @@ class Walker:
         ev = ev if ev is not None and math.isfinite(ev) else None
         extruding = ev is not None and (ev > self.e + 1e-9 if self.e_absolute else ev > 1e-9)
         if arc and ("I" in a or "J" in a):
-            path = self.arc_points(nx, ny, a.get("I", 0.0), a.get("J", 0.0), arc, int(a.get("P", 0) or 0))
+            turns = a.get("P", 0.0)
+            path = self.arc_points(nx, ny, a.get("I", 0.0), a.get("J", 0.0), arc, int(turns) if math.isfinite(turns) else 0)
         elif arc and "R" in a:
             path = self.radius_arc(nx, ny, a["R"], arc)
         else:
             path = [(self.x, self.y), (nx, ny)]
+        if self.depth:
+            self.block_xy = self.block_xy or nx != self.x or ny != self.y
+            self.block_z = self.block_z or nz != self.z
         known = self.kx and self.ky and self.kz
         if not known:
             self.lost(min(self.z, nz))
@@ -468,6 +505,8 @@ class Walker:
         if not self.printing or self.top <= z_low + LEVEL:
             return
         reach, rod, lid, dist_rod, nozzle_h, _ = self.c
+        # Level in Y for the rod: the wider of Bambu Studio's dist_to_rod and OrcaSlicer's half the reach.
+        rod_reach = max(dist_rod, reach / 2)
         px0, px1 = min(p[0] for p in path), max(p[0] for p in path)
         py0, py1 = min(p[1] for p in path), max(p[1] for p in path)
         for b in self.buckets.values():
@@ -475,7 +514,7 @@ class Walker:
                 continue
             gx = max(0.0, b.box[0] - px1, px0 - b.box[1])
             gy = max(0.0, b.box[2] - py1, py0 - b.box[3])
-            if math.hypot(gx, gy) >= reach and (b.max_top <= z_low + rod or gy >= dist_rod) and b.max_top <= z_low + lid:
+            if math.hypot(gx, gy) >= reach and (b.max_top <= z_low + rod or gy >= rod_reach) and b.max_top <= z_low + lid:
                 continue
             for h_above, radius, allow in TAPER:
                 h = b.above(z_low + h_above)
@@ -495,7 +534,7 @@ class Walker:
             h = b.above(z_low + rod)
             if h:
                 ys0, ys1 = min(p[1] for p in h), max(p[1] for p in h)
-                if max(ys0 - py1, py0 - ys1) < dist_rod - SLACK:
+                if max(ys0 - py1, py0 - ys1) < rod_reach - SLACK:
                     self.report("rod", b.label, f"the gantry rod, {mm(rod)} above the nozzle at Z {mm(z_low)}, passes "
                                                 f"over {self.name(b.label)}, which is {mm(b.max_top)} tall.")
             if b.above(z_low + lid):

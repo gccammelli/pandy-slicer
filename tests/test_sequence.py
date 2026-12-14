@@ -113,7 +113,7 @@ class RulesTest(unittest.TestCase):
         self.assertIn("position is not known", sequence.problems(HEADER + column() + "G1 Z25\nM9999\nG1 X100\nG1 Z1\n")[0])
         self.assertEqual([], sequence.problems(HEADER + column() + "G1 Z25\nM9999\nG1 Z26\nG1 X200 Y200 Z30\n"))
         # G92, relative moves, G00/G01, lowercase, CRLF.
-        self.assertIn("the toolhead", sequence.problems(HEADER + column() + "G1 Z25\nG92 X0 Y0 Z0\nG1 X40 Y0 Z1\n")[0])
+        self.assertIn("G92 moves the coordinates", sequence.problems(HEADER + column() + "G1 Z25\nG92 X0 Y0 Z0\nG1 X40 Y0 Z1\n")[0])
         self.assertIn("the toolhead", sequence.problems(HEADER + column() + "G91\nG1 X40\nG1 Z-19\nG90\n")[0])
         self.assertIn("the toolhead", sequence.problems((HEADER + column() + "g01 z25\ng00 x60 y20\ng1 z1\n").replace("\n", "\r\n"))[0])
         # Arcs: a full circle passing the column at a low height; a G18 arc.
@@ -210,6 +210,59 @@ class CornersTest(unittest.TestCase):
             "".join(f"G1 Z{k * 0.2:.1f}\nG1 X110 Y100\nG2 X90 Y100 R10 E2\n" for k in range(1, 76)) + "; stop printing object, unique label id: 1\n"
         self.assertTrue(any("the nozzle, at Z" in p for p in sequence.problems(HEADER + half + "G1 Z16\nG1 X100 Y88\nG1 Z1\n")))
         self.assertFalse(any("the nozzle, at Z" in p for p in sequence.problems(HEADER + half + "G1 Z16\nG1 X100 Y112\nG1 Z1\n")))
+
+
+class ReviewFixesTest(unittest.TestCase):
+    def test_g92_after_printing_is_refused(self):
+        p = sequence.problems(HEADER + column() + "G1 Z25\nG92 Z100\nG1 Z76\n")
+        self.assertTrue(any("G92 moves the coordinates" in x for x in p), p)
+        self.assertEqual([], sequence.problems(HEADER + column() + "G1 Z25\nG92 E0\n"))
+        self.assertEqual([], sequence.problems(HEADER + "G92 X0 Y0 Z0\n; CHANGE_LAYER\nG1 X100 Y100 Z0.2\nG1 X101 Y100 E1\n"))
+
+    def test_blocks_the_printer_may_skip(self):
+        g = HEADER + column() + "G1 Z25\nG1 X200 Y200\nM622 J1\nG1 Z26\nG1 X65 Y245\nG1 Y265\nM623\n"
+        self.assertIn("position is not known", sequence.problems(g + "G1 Z1\n")[0])
+        self.assertEqual([], sequence.problems(g + "G1 X200 Y200 Z25\nG1 Z1\n"))
+        self.assertEqual([], sequence.problems(HEADER + column() + "G1 Z25\nG1 X200 Y200\nM622 J1\nM971 S11\nM623\nG1 Z1\n"))
+        nested = HEADER + column() + "G1 Z25\nG1 X200 Y200\nM622 J1\nM622 J0\nG1 X210\nM623\nM623\nM623\nG1 Z1\n"
+        self.assertIn("position is not known", sequence.problems(nested)[0])
+
+    def test_a_block_that_only_lifts(self):
+        # Only Z moved inside the block: X and Y stay known, Z is the lower of before and after.
+        g = HEADER + column() + "G1 Z25\nG1 X200 Y200\nM622 J1\nG1 Z30\nM623\n"
+        self.assertEqual([], sequence.problems(g + "G1 Z26\nG1 X210 Y200\n"))
+        # Above the print either way, so moving across is fine; coming down beside the column is not.
+        self.assertEqual([], sequence.problems(g + "G1 X60 Y20\n"))
+        self.assertTrue(sequence.problems(g + "G1 X60 Y20\nG1 Z1\n"))
+        # An arc in another plane before anything is printed: only the head's place is lost.
+        self.assertEqual([], sequence.problems(HEADER + "G18\nG2 X60 Z5 I5 K0\nG17\nG1 X10 Y10 Z5\n"))
+
+    def test_orcas_reach_key(self):
+        self.assertEqual(90, sequence.clearance({"printer_model": "Bambu Lab X1 Carbon", "extruder_clearance_radius": "90"})[0])
+        self.assertEqual(68, sequence.clearance({"printer_model": "Bambu Lab X1 Carbon", "extruder_clearance_radius": "57",
+                                                 "extruder_clearance_max_radius": "68"})[0])
+
+
+class SecondReviewTest(unittest.TestCase):
+    def test_line_numbers_and_checksums(self):
+        self.assertIn("the toolhead", sequence.problems(HEADER + column() + "N10 G1 Z25*11\nN11 G1 X60 Y20*90\nN12 G1 Z1*3\n")[0])
+        self.assertEqual([], sequence.problems(HEADER + column() + "N10 G1 Z25*11\nN11 G1 X200 Y200*90\nN12 G1 Z1*3\nN13\n"))
+
+    def test_tool_changes_lose_the_heads_place(self):
+        self.assertIn("position is not known", sequence.problems(HEADER + column() + "G1 Z25\nG1 X200 Y200\nT1\nG1 Z1\n")[0])
+        self.assertEqual([], sequence.problems(HEADER + column() + "G1 Z25\nG1 X200 Y200\nT1\nG1 X200 Y200\nG1 Z1\n"))
+        self.assertEqual([], sequence.problems(HEADER + column() + "G1 Z25\nG1 X200 Y200\nM620.1 E F300\nG1 Z1\n"))
+
+    def test_arcs_in_other_planes_and_bad_turns(self):
+        g = HEADER + "; CHANGE_LAYER\nG1 X50 Y50 Z0.2\nG1 X51 Y50 E1\nG18\nG2 X60 Z0.2 I5 K0\n"
+        self.assertTrue(any("XY plane" in p for p in sequence.problems(g)))
+        self.assertEqual([], sequence.problems(HEADER + column() + "G1 Z21\nG1 X200 Y200\nG2 X210 Y200 I5 J0 P\n"))
+
+    def test_rod_band_is_the_wider_of_both_engines(self):
+        # X1: Bambu Studio 33 mm, OrcaSlicer 34 (half the reach); 30.5 mm away in Y is refused (34 - 3 allowance).
+        tall = column(height=40)
+        self.assertIn("gantry rod", sequence.problems(HEADER + tall + "G1 Z41\nG1 X200 Y50.5\nG1 Z1\n")[0])
+        self.assertEqual([], sequence.problems(HEADER + tall + "G1 Z41\nG1 X200 Y51.5\nG1 Z1\n"))
 
 
 class ServerTest(unittest.TestCase):
