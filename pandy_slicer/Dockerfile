@@ -26,6 +26,7 @@ RUN curl -fsSL -o /tmp/bs.AppImage "https://github.com/bambulab/BambuStudio/rele
 
 ENV LANG=en_US.UTF-8 BAMBU_STUDIO=/opt/bambu-studio/AppRun PANDY_SLICER_PORT=8737
 COPY server.py /server.py
+COPY sequence.py /sequence.py
 COPY certs /certs
 COPY entrypoint.sh /entrypoint.sh
 # Untrusted projects are parsed by Bambu Studio, so it runs as an unprivileged user. It writes the merged printer

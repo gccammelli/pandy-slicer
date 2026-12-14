@@ -1,0 +1,2330 @@
+{
+ "A1-by-object": {
+  "case": "by-object",
+  "expected": "accepted",
+  "gcode": "A1-by-object.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "short",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   },
+   {
+    "centre": [
+     25.0,
+     123.6
+    ],
+    "filament": 1,
+    "name": "mid",
+    "size": [
+     10.0,
+     10.0,
+     31.0
+    ]
+   },
+   {
+    "centre": [
+     108.6,
+     40.0
+    ],
+    "filament": 1,
+    "name": "tall",
+    "size": [
+     10.0,
+     10.0,
+     46.0
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "A1",
+  "result": "accepted"
+ },
+ "A1-edge-accepted": {
+  "case": "edge-accepted",
+  "expected": "accepted",
+  "gcode": "A1-edge-accepted.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "a",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   },
+   {
+    "centre": [
+     107.9,
+     40.0
+    ],
+    "filament": 1,
+    "name": "b",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "A1",
+  "result": "accepted"
+ },
+ "A1-edge-refused": {
+  "case": "edge-refused",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "a",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   },
+   {
+    "centre": [
+     107.7,
+     40.0
+    ],
+    "filament": 1,
+    "name": "b",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "A1",
+  "result": "refused"
+ },
+ "A1-rod-band": {
+  "case": "rod-band",
+  "expected": "either",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "tall",
+    "size": [
+     10.0,
+     10.0,
+     30.0
+    ]
+   },
+   {
+    "centre": [
+     108.6,
+     96.5
+    ],
+    "filament": 1,
+    "name": "behind",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "A1",
+  "result": "refused"
+ },
+ "A1-rod-exact": {
+  "case": "rod-exact",
+  "expected": "accepted",
+  "gcode": "A1-rod-exact.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "rod high",
+    "size": [
+     10.0,
+     10.0,
+     25.0
+    ]
+   },
+   {
+    "centre": [
+     108.6,
+     40.0
+    ],
+    "filament": 1,
+    "name": "after",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "A1",
+  "result": "accepted"
+ },
+ "A1-rod-over": {
+  "case": "rod-over",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "over rod",
+    "size": [
+     10.0,
+     10.0,
+     25.5
+    ]
+   },
+   {
+    "centre": [
+     108.6,
+     40.0
+    ],
+    "filament": 1,
+    "name": "after",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "A1",
+  "result": "refused"
+ },
+ "A1-too-close": {
+  "case": "too-close",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "a",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   },
+   {
+    "centre": [
+     105.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "b",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "A1",
+  "result": "refused"
+ },
+ "A1-too-tall": {
+  "case": "too-tall",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "tall first",
+    "size": [
+     10.0,
+     10.0,
+     31.0
+    ]
+   },
+   {
+    "centre": [
+     108.6,
+     40.0
+    ],
+    "filament": 1,
+    "name": "after",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "A1",
+  "result": "refused"
+ },
+ "A1M-by-object": {
+  "case": "by-object",
+  "expected": "accepted",
+  "gcode": "A1M-by-object.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "short",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   },
+   {
+    "centre": [
+     25.0,
+     123.6
+    ],
+    "filament": 1,
+    "name": "mid",
+    "size": [
+     10.0,
+     10.0,
+     31.0
+    ]
+   },
+   {
+    "centre": [
+     108.6,
+     40.0
+    ],
+    "filament": 1,
+    "name": "tall",
+    "size": [
+     10.0,
+     10.0,
+     46.0
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "A1M",
+  "result": "accepted"
+ },
+ "A1M-edge-accepted": {
+  "case": "edge-accepted",
+  "expected": "accepted",
+  "gcode": "A1M-edge-accepted.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "a",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   },
+   {
+    "centre": [
+     107.9,
+     40.0
+    ],
+    "filament": 1,
+    "name": "b",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "A1M",
+  "result": "accepted"
+ },
+ "A1M-edge-refused": {
+  "case": "edge-refused",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "a",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   },
+   {
+    "centre": [
+     107.7,
+     40.0
+    ],
+    "filament": 1,
+    "name": "b",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "A1M",
+  "result": "refused"
+ },
+ "A1M-rod-band": {
+  "case": "rod-band",
+  "expected": "either",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "tall",
+    "size": [
+     10.0,
+     10.0,
+     30.0
+    ]
+   },
+   {
+    "centre": [
+     108.6,
+     96.5
+    ],
+    "filament": 1,
+    "name": "behind",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "A1M",
+  "result": "refused"
+ },
+ "A1M-rod-exact": {
+  "case": "rod-exact",
+  "expected": "accepted",
+  "gcode": "A1M-rod-exact.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "rod high",
+    "size": [
+     10.0,
+     10.0,
+     25.0
+    ]
+   },
+   {
+    "centre": [
+     108.6,
+     40.0
+    ],
+    "filament": 1,
+    "name": "after",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "A1M",
+  "result": "accepted"
+ },
+ "A1M-rod-over": {
+  "case": "rod-over",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "over rod",
+    "size": [
+     10.0,
+     10.0,
+     25.5
+    ]
+   },
+   {
+    "centre": [
+     108.6,
+     40.0
+    ],
+    "filament": 1,
+    "name": "after",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "A1M",
+  "result": "refused"
+ },
+ "A1M-too-close": {
+  "case": "too-close",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "a",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   },
+   {
+    "centre": [
+     105.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "b",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "A1M",
+  "result": "refused"
+ },
+ "A1M-too-tall": {
+  "case": "too-tall",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "tall first",
+    "size": [
+     10.0,
+     10.0,
+     31.0
+    ]
+   },
+   {
+    "centre": [
+     108.6,
+     40.0
+    ],
+    "filament": 1,
+    "name": "after",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "A1M",
+  "result": "refused"
+ },
+ "H2D-by-object": {
+  "case": "by-object",
+  "expected": "accepted",
+  "gcode": "H2D-by-object.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "short",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   },
+   {
+    "centre": [
+     25.0,
+     146.6
+    ],
+    "filament": 1,
+    "name": "mid",
+    "size": [
+     10.0,
+     10.0,
+     53.4
+    ]
+   },
+   {
+    "centre": [
+     131.6,
+     40.0
+    ],
+    "filament": 1,
+    "name": "tall",
+    "size": [
+     10.0,
+     10.0,
+     68.4
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "H2D",
+  "result": "accepted"
+ },
+ "H2D-edge-accepted": {
+  "case": "edge-accepted",
+  "expected": "accepted",
+  "gcode": "H2D-edge-accepted.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "a",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   },
+   {
+    "centre": [
+     130.9,
+     40.0
+    ],
+    "filament": 1,
+    "name": "b",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "H2D",
+  "result": "accepted"
+ },
+ "H2D-edge-refused": {
+  "case": "edge-refused",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "a",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   },
+   {
+    "centre": [
+     130.7,
+     40.0
+    ],
+    "filament": 1,
+    "name": "b",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "H2D",
+  "result": "refused"
+ },
+ "H2D-lid-over": {
+  "case": "lid-over",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "over lid",
+    "size": [
+     10.0,
+     10.0,
+     202.0
+    ]
+   },
+   {
+    "centre": [
+     131.6,
+     146.6
+    ],
+    "filament": 1,
+    "name": "after",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "H2D",
+  "result": "refused"
+ },
+ "H2D-rod-band": {
+  "case": "rod-band",
+  "expected": "either",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "tall",
+    "size": [
+     10.0,
+     10.0,
+     52.4
+    ]
+   },
+   {
+    "centre": [
+     131.6,
+     99.0
+    ],
+    "filament": 1,
+    "name": "behind",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "H2D",
+  "result": "refused"
+ },
+ "H2D-rod-exact": {
+  "case": "rod-exact",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "rod high",
+    "size": [
+     10.0,
+     10.0,
+     47.4
+    ]
+   },
+   {
+    "centre": [
+     131.6,
+     40.0
+    ],
+    "filament": 1,
+    "name": "after",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "H2D",
+  "result": "refused"
+ },
+ "H2D-rod-over": {
+  "case": "rod-over",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "over rod",
+    "size": [
+     10.0,
+     10.0,
+     47.9
+    ]
+   },
+   {
+    "centre": [
+     131.6,
+     40.0
+    ],
+    "filament": 1,
+    "name": "after",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "H2D",
+  "result": "refused"
+ },
+ "H2D-too-close": {
+  "case": "too-close",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "a",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   },
+   {
+    "centre": [
+     128.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "b",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "H2D",
+  "result": "refused"
+ },
+ "H2D-too-tall": {
+  "case": "too-tall",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "tall first",
+    "size": [
+     10.0,
+     10.0,
+     53.4
+    ]
+   },
+   {
+    "centre": [
+     131.6,
+     40.0
+    ],
+    "filament": 1,
+    "name": "after",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "H2D",
+  "result": "refused"
+ },
+ "P1S-by-object": {
+  "case": "by-object",
+  "expected": "accepted",
+  "gcode": "P1S-by-object.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "short",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   },
+   {
+    "centre": [
+     25.0,
+     118.6
+    ],
+    "filament": 1,
+    "name": "mid",
+    "size": [
+     10.0,
+     10.0,
+     40.0
+    ]
+   },
+   {
+    "centre": [
+     103.6,
+     40.0
+    ],
+    "filament": 1,
+    "name": "tall",
+    "size": [
+     10.0,
+     10.0,
+     55.0
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "P1S",
+  "result": "accepted"
+ },
+ "P1S-edge-accepted": {
+  "case": "edge-accepted",
+  "expected": "accepted",
+  "gcode": "P1S-edge-accepted.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "a",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   },
+   {
+    "centre": [
+     102.9,
+     40.0
+    ],
+    "filament": 1,
+    "name": "b",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "P1S",
+  "result": "accepted"
+ },
+ "P1S-edge-refused": {
+  "case": "edge-refused",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "a",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   },
+   {
+    "centre": [
+     102.7,
+     40.0
+    ],
+    "filament": 1,
+    "name": "b",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "P1S",
+  "result": "refused"
+ },
+ "P1S-lid-over": {
+  "case": "lid-over",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "over lid",
+    "size": [
+     10.0,
+     10.0,
+     91.0
+    ]
+   },
+   {
+    "centre": [
+     103.6,
+     118.6
+    ],
+    "filament": 1,
+    "name": "after",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "P1S",
+  "result": "refused"
+ },
+ "P1S-lid-under": {
+  "case": "lid-under",
+  "expected": "accepted",
+  "gcode": "P1S-lid-under.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "under lid",
+    "size": [
+     10.0,
+     10.0,
+     89.0
+    ]
+   },
+   {
+    "centre": [
+     103.6,
+     118.6
+    ],
+    "filament": 1,
+    "name": "after",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "P1S",
+  "result": "accepted"
+ },
+ "P1S-rod-band": {
+  "case": "rod-band",
+  "expected": "either",
+  "gcode": "P1S-rod-band.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "tall",
+    "size": [
+     10.0,
+     10.0,
+     39.0
+    ]
+   },
+   {
+    "centre": [
+     103.6,
+     83.5
+    ],
+    "filament": 1,
+    "name": "behind",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "P1S",
+  "result": "accepted"
+ },
+ "P1S-rod-exact": {
+  "case": "rod-exact",
+  "expected": "accepted",
+  "gcode": "P1S-rod-exact.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "rod high",
+    "size": [
+     10.0,
+     10.0,
+     34.0
+    ]
+   },
+   {
+    "centre": [
+     103.6,
+     40.0
+    ],
+    "filament": 1,
+    "name": "after",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "P1S",
+  "result": "accepted"
+ },
+ "P1S-rod-over": {
+  "case": "rod-over",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "over rod",
+    "size": [
+     10.0,
+     10.0,
+     34.5
+    ]
+   },
+   {
+    "centre": [
+     103.6,
+     40.0
+    ],
+    "filament": 1,
+    "name": "after",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "P1S",
+  "result": "refused"
+ },
+ "P1S-too-close": {
+  "case": "too-close",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "a",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   },
+   {
+    "centre": [
+     100.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "b",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "P1S",
+  "result": "refused"
+ },
+ "P1S-too-tall": {
+  "case": "too-tall",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "tall first",
+    "size": [
+     10.0,
+     10.0,
+     40.0
+    ]
+   },
+   {
+    "centre": [
+     103.6,
+     40.0
+    ],
+    "filament": 1,
+    "name": "after",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "P1S",
+  "result": "refused"
+ },
+ "P2S-by-object": {
+  "case": "by-object",
+  "expected": "accepted",
+  "gcode": "P2S-by-object.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "short",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   },
+   {
+    "centre": [
+     25.0,
+     122.6
+    ],
+    "filament": 1,
+    "name": "mid",
+    "size": [
+     10.0,
+     10.0,
+     38.5
+    ]
+   },
+   {
+    "centre": [
+     107.6,
+     40.0
+    ],
+    "filament": 1,
+    "name": "tall",
+    "size": [
+     10.0,
+     10.0,
+     53.5
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "P2S",
+  "result": "accepted"
+ },
+ "P2S-edge-accepted": {
+  "case": "edge-accepted",
+  "expected": "accepted",
+  "gcode": "P2S-edge-accepted.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "a",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   },
+   {
+    "centre": [
+     106.9,
+     40.0
+    ],
+    "filament": 1,
+    "name": "b",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "P2S",
+  "result": "accepted"
+ },
+ "P2S-edge-refused": {
+  "case": "edge-refused",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "a",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   },
+   {
+    "centre": [
+     106.7,
+     40.0
+    ],
+    "filament": 1,
+    "name": "b",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "P2S",
+  "result": "refused"
+ },
+ "P2S-lid-over": {
+  "case": "lid-over",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "over lid",
+    "size": [
+     10.0,
+     10.0,
+     142.5
+    ]
+   },
+   {
+    "centre": [
+     107.6,
+     122.6
+    ],
+    "filament": 1,
+    "name": "after",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "P2S",
+  "result": "refused"
+ },
+ "P2S-lid-under": {
+  "case": "lid-under",
+  "expected": "accepted",
+  "gcode": "P2S-lid-under.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "under lid",
+    "size": [
+     10.0,
+     10.0,
+     140.5
+    ]
+   },
+   {
+    "centre": [
+     107.6,
+     122.6
+    ],
+    "filament": 1,
+    "name": "after",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "P2S",
+  "result": "accepted"
+ },
+ "P2S-rod-band": {
+  "case": "rod-band",
+  "expected": "either",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "tall",
+    "size": [
+     10.0,
+     10.0,
+     37.5
+    ]
+   },
+   {
+    "centre": [
+     107.6,
+     86.25
+    ],
+    "filament": 1,
+    "name": "behind",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "P2S",
+  "result": "refused"
+ },
+ "P2S-rod-exact": {
+  "case": "rod-exact",
+  "expected": "accepted",
+  "gcode": "P2S-rod-exact.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "rod high",
+    "size": [
+     10.0,
+     10.0,
+     32.5
+    ]
+   },
+   {
+    "centre": [
+     107.6,
+     40.0
+    ],
+    "filament": 1,
+    "name": "after",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "P2S",
+  "result": "accepted"
+ },
+ "P2S-rod-over": {
+  "case": "rod-over",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "over rod",
+    "size": [
+     10.0,
+     10.0,
+     33.0
+    ]
+   },
+   {
+    "centre": [
+     107.6,
+     40.0
+    ],
+    "filament": 1,
+    "name": "after",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "P2S",
+  "result": "refused"
+ },
+ "P2S-too-close": {
+  "case": "too-close",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "a",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   },
+   {
+    "centre": [
+     104.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "b",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "P2S",
+  "result": "refused"
+ },
+ "P2S-too-tall": {
+  "case": "too-tall",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "tall first",
+    "size": [
+     10.0,
+     10.0,
+     38.5
+    ]
+   },
+   {
+    "centre": [
+     107.6,
+     40.0
+    ],
+    "filament": 1,
+    "name": "after",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "P2S",
+  "result": "refused"
+ },
+ "X1C-brim-apart": {
+  "case": "brim-apart",
+  "expected": "accepted",
+  "gcode": "X1C-brim-apart.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     60,
+     60
+    ],
+    "filament": 1,
+    "name": "b1",
+    "size": [
+     10,
+     10,
+     8
+    ]
+   },
+   {
+    "centre": [
+     149,
+     60
+    ],
+    "filament": 1,
+    "name": "b2",
+    "size": [
+     10,
+     10,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "X1C",
+  "result": "accepted"
+ },
+ "X1C-brim-close": {
+  "case": "brim-close",
+  "expected": "accepted",
+  "gcode": "X1C-brim-close.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     60,
+     60
+    ],
+    "filament": 1,
+    "name": "b1",
+    "size": [
+     10,
+     10,
+     8
+    ]
+   },
+   {
+    "centre": [
+     138.6,
+     60
+    ],
+    "filament": 1,
+    "name": "b2",
+    "size": [
+     10,
+     10,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "X1C",
+  "result": "accepted"
+ },
+ "X1C-by-layer": {
+  "case": "by-layer",
+  "expected": "accepted",
+  "gcode": "X1C-by-layer.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     100,
+     100
+    ],
+    "filament": 1,
+    "name": "low",
+    "size": [
+     10,
+     10,
+     4
+    ]
+   },
+   {
+    "centre": [
+     115,
+     100
+    ],
+    "filament": 1,
+    "name": "high",
+    "size": [
+     10,
+     10,
+     20
+    ]
+   },
+   {
+    "centre": [
+     100,
+     115
+    ],
+    "filament": 1,
+    "name": "mid",
+    "size": [
+     10,
+     10,
+     12
+    ]
+   }
+  ],
+  "print_sequence": "by layer",
+  "printer": "X1C",
+  "result": "accepted"
+ },
+ "X1C-by-object": {
+  "case": "by-object",
+  "expected": "accepted",
+  "gcode": "X1C-by-object.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "short",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   },
+   {
+    "centre": [
+     25.0,
+     118.6
+    ],
+    "filament": 1,
+    "name": "mid",
+    "size": [
+     10.0,
+     10.0,
+     40.0
+    ]
+   },
+   {
+    "centre": [
+     103.6,
+     40.0
+    ],
+    "filament": 1,
+    "name": "tall",
+    "size": [
+     10.0,
+     10.0,
+     55.0
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "X1C",
+  "result": "accepted"
+ },
+ "X1C-by-object-short": {
+  "case": "by-object-short",
+  "expected": "accepted",
+  "gcode": "X1C-by-object-short.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     100,
+     100
+    ],
+    "filament": 1,
+    "name": "s1",
+    "size": [
+     10,
+     10,
+     3
+    ]
+   },
+   {
+    "centre": [
+     114.5,
+     100
+    ],
+    "filament": 1,
+    "name": "s2",
+    "size": [
+     10,
+     10,
+     3
+    ]
+   },
+   {
+    "centre": [
+     100,
+     114.5
+    ],
+    "filament": 1,
+    "name": "s3",
+    "size": [
+     10,
+     10,
+     3
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "X1C",
+  "result": "accepted"
+ },
+ "X1C-by-object-skirt": {
+  "case": "by-object-skirt",
+  "expected": "accepted",
+  "gcode": "X1C-by-object-skirt.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     60,
+     60
+    ],
+    "filament": 1,
+    "name": "k1",
+    "size": [
+     10,
+     10,
+     8
+    ]
+   },
+   {
+    "centre": [
+     147,
+     60
+    ],
+    "filament": 1,
+    "name": "k2",
+    "size": [
+     10,
+     10,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "X1C",
+  "result": "accepted"
+ },
+ "X1C-edge-accepted": {
+  "case": "edge-accepted",
+  "expected": "accepted",
+  "gcode": "X1C-edge-accepted.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "a",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   },
+   {
+    "centre": [
+     102.9,
+     40.0
+    ],
+    "filament": 1,
+    "name": "b",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "X1C",
+  "result": "accepted"
+ },
+ "X1C-edge-refused": {
+  "case": "edge-refused",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "a",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   },
+   {
+    "centre": [
+     102.7,
+     40.0
+    ],
+    "filament": 1,
+    "name": "b",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "X1C",
+  "result": "refused"
+ },
+ "X1C-first-layer-scan": {
+  "case": "first-layer-scan",
+  "expected": "accepted",
+  "gcode": "X1C-first-layer-scan.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     60,
+     60
+    ],
+    "filament": 1,
+    "name": "s1",
+    "size": [
+     10,
+     10,
+     8
+    ]
+   },
+   {
+    "centre": [
+     138.6,
+     60
+    ],
+    "filament": 1,
+    "name": "s2",
+    "size": [
+     10,
+     10,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "X1C",
+  "result": "accepted"
+ },
+ "X1C-lid-over": {
+  "case": "lid-over",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "over lid",
+    "size": [
+     10.0,
+     10.0,
+     91.0
+    ]
+   },
+   {
+    "centre": [
+     103.6,
+     118.6
+    ],
+    "filament": 1,
+    "name": "after",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "X1C",
+  "result": "refused"
+ },
+ "X1C-lid-under": {
+  "case": "lid-under",
+  "expected": "accepted",
+  "gcode": "X1C-lid-under.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "under lid",
+    "size": [
+     10.0,
+     10.0,
+     89.0
+    ]
+   },
+   {
+    "centre": [
+     103.6,
+     118.6
+    ],
+    "filament": 1,
+    "name": "after",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "X1C",
+  "result": "accepted"
+ },
+ "X1C-rod-band": {
+  "case": "rod-band",
+  "expected": "either",
+  "gcode": "X1C-rod-band.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "tall",
+    "size": [
+     10.0,
+     10.0,
+     39.0
+    ]
+   },
+   {
+    "centre": [
+     103.6,
+     83.5
+    ],
+    "filament": 1,
+    "name": "behind",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "X1C",
+  "result": "accepted"
+ },
+ "X1C-rod-exact": {
+  "case": "rod-exact",
+  "expected": "accepted",
+  "gcode": "X1C-rod-exact.gcode.gz",
+  "message": "Success.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "rod high",
+    "size": [
+     10.0,
+     10.0,
+     34.0
+    ]
+   },
+   {
+    "centre": [
+     103.6,
+     40.0
+    ],
+    "filament": 1,
+    "name": "after",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "X1C",
+  "result": "accepted"
+ },
+ "X1C-rod-over": {
+  "case": "rod-over",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "over rod",
+    "size": [
+     10.0,
+     10.0,
+     34.5
+    ]
+   },
+   {
+    "centre": [
+     103.6,
+     40.0
+    ],
+    "filament": 1,
+    "name": "after",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "X1C",
+  "result": "refused"
+ },
+ "X1C-too-close": {
+  "case": "too-close",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "a",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   },
+   {
+    "centre": [
+     100.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "b",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "X1C",
+  "result": "refused"
+ },
+ "X1C-too-tall": {
+  "case": "too-tall",
+  "expected": "refused",
+  "message": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.",
+  "objects": [
+   {
+    "centre": [
+     25.0,
+     40.0
+    ],
+    "filament": 1,
+    "name": "tall first",
+    "size": [
+     10.0,
+     10.0,
+     40.0
+    ]
+   },
+   {
+    "centre": [
+     103.6,
+     40.0
+    ],
+    "filament": 1,
+    "name": "after",
+    "size": [
+     10.0,
+     10.0,
+     8
+    ]
+   }
+  ],
+  "print_sequence": "by object",
+  "printer": "X1C",
+  "result": "refused"
+ }
+}

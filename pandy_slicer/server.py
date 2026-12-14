@@ -35,8 +35,12 @@ import traceback
 import threading
 import zipfile
 import xml.etree.ElementTree as ET
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sequence  # noqa: E402  (next to this file, in the image and in the repository)
 
 # Home Assistant's ingress proxy: the only client with this address, and it lets through only signed-in users.
 INGRESS_PROXY = "172.30.32.2"
@@ -512,7 +516,8 @@ LIMITS = {"M104": MAX_NOZZLE, "M109": MAX_NOZZLE, "M140": MAX_BED, "M190": MAX_B
 def check_safe(sliced: bytes):
     """Refuses a sliced file whose plates lack Bambu's printer start sequence (homing, leveling, purge line,
     calibrations), recognised by its G29 and M1002 commands: a placeholder start G-code makes the printer go straight
-    to the first layer. Also refuses nozzle, bed or chamber temperatures above any Bambu printer's limits."""
+    to the first layer. Also refuses nozzle, bed or chamber temperatures above any Bambu printer's limits, and any move
+    that would drive the toolhead into what is already printed (sequence.py: objects printed one after another)."""
     z = zipfile.ZipFile(io.BytesIO(sliced))
     for n in z.namelist():
         if re.fullmatch(r"Metadata/plate_\d+\.gcode", n):
@@ -526,6 +531,10 @@ def check_safe(sliced: bytes):
                 if float(m.group(2)) > LIMITS[m.group(1)]:
                     raise RuntimeError(f"The sliced file sets {m.group(1)} S{m.group(2)}, beyond the printer's limit, "
                                        "so it isn't safe to print.")
+            collisions = sequence.problems(g)
+            if collisions:
+                raise RuntimeError(f"The sliced file would drive the toolhead into what it has printed, so it isn't safe "
+                                   f"to print ({n}, {collisions[0]})")
 
 
 def bare_model(data: bytes) -> bool:

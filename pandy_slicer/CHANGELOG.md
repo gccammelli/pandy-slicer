@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Sliced files are checked for collisions before they go to the printer, as Pandy checks its own: no move may drive
+  the nozzle, the toolhead or the gantry rod into what is already printed, which matters when objects print one after
+  another (by object). A file that would is refused, naming the line and the object.
+
 ## 1.5.4
 
 - Bambu Studio 02.09.02.65.
