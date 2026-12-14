@@ -188,6 +188,30 @@ class RulesTest(unittest.TestCase):
         self.assertGreater(refused, 50)
 
 
+class CornersTest(unittest.TestCase):
+    def test_geometry_corners(self):
+        self.assertFalse(sequence.inside((0, 0), [(0, 0), (1, 1)]))
+        self.assertEqual(math.inf, sequence.segment_hull((0, 0), (1, 1), []))
+        self.assertEqual([(0, 0), (1, 1)], sequence.densify([(0, 0), (1, 1)]))
+        self.assertEqual(3, len(sequence.densify([(0, 0), (1, 1), (2, 2)])))
+
+    def test_many_problems_stop_at_five(self):
+        g = HEADER + "".join(column(x=10 + 25 * k, height=10, label=k) + "G1 Z11\n" for k in range(8))
+        self.assertEqual(sequence.MAX_PROBLEMS, len(sequence.problems(g)))
+
+    def test_absolute_extrusion_homing_y_and_radius_arcs(self):
+        # M82: extrusion is E growing; a column printed so, then the toolhead comes down beside it.
+        col = "; start printing object, unique label id: 1\nM82\nG92 E0\nG1 X20 Y20 Z0.2\n" + \
+            "".join(f"G1 Z{k * 0.2:.1f}\nG1 X20.5 Y20 E{k}\n" for k in range(1, 101)) + "; stop printing object, unique label id: 1\n"
+        self.assertIn("the toolhead", sequence.problems(HEADER + col + "G1 Z21\nG1 X60 Y20\nG1 Z1\n")[0])
+        self.assertIn("position is not known", sequence.problems(HEADER + column() + "G1 Z25\nG28 Y\nG1 Z5\n")[0])
+        # A radius arc printing a half ring: material along the arc, not only its ends.
+        half = "; start printing object, unique label id: 1\nG1 X110 Y100 Z0.2\n" + \
+            "".join(f"G1 Z{k * 0.2:.1f}\nG1 X110 Y100\nG2 X90 Y100 R10 E2\n" for k in range(1, 76)) + "; stop printing object, unique label id: 1\n"
+        self.assertTrue(any("the nozzle, at Z" in p for p in sequence.problems(HEADER + half + "G1 Z16\nG1 X100 Y88\nG1 Z1\n")))
+        self.assertFalse(any("the nozzle, at Z" in p for p in sequence.problems(HEADER + half + "G1 Z16\nG1 X100 Y112\nG1 Z1\n")))
+
+
 class ServerTest(unittest.TestCase):
     def test_check_safe_refuses_a_collision(self):
         spec = importlib.util.spec_from_file_location("server", os.path.join(HERE, "..", "pandy_slicer", "server.py"))
