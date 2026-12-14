@@ -270,6 +270,8 @@ class Walker:
         # Inside M622 J... M623: a block the printer runs or skips at print time. Moves in it may not happen.
         self.depth, self.block_xy, self.block_z, self.pre_z = 0, False, False, 0.0
         self.pre_modes = (True, True, True)
+        # E changed inside a block the printer may skip: absolute E is unknown until a G92 E outside any block.
+        self.block_e, self.e_known = False, True
         self.line_no = 0
 
     def bucket(self, label):
@@ -366,13 +368,15 @@ class Walker:
             self.e_absolute = False
         elif cmd == "M622":
             if self.depth == 0:
-                self.block_xy, self.block_z, self.pre_z = False, False, self.z
+                self.block_xy, self.block_z, self.block_e, self.pre_z = False, False, False, self.z
                 self.pre_modes = (self.absolute, self.e_absolute, self.xy_plane)
             self.depth += 1
         elif cmd == "M623":
             if self.depth > 0:
                 self.depth -= 1
                 if self.depth == 0:
+                    if self.block_e:
+                        self.e_known = False
                     if (self.absolute, self.e_absolute, self.xy_plane) != self.pre_modes and self.printing and self.top > LEVEL:
                         self.report("modes", "", "a block the printer may skip changes the coordinate modes, which Pandy "
                                                  "then does not know.")
@@ -386,6 +390,10 @@ class Walker:
                                        "follow the print there.")
             if "E" in a:
                 self.e = a["E"]
+                if self.depth:
+                    self.block_e = True
+                else:
+                    self.e_known = True
             if "X" in a:
                 self.x, self.kx = a["X"], True
             if "Y" in a:
@@ -446,7 +454,8 @@ class Walker:
         nx, ny, nz = target("X", self.x), target("Y", self.y), target("Z", self.z)
         ev = a.get("E")
         ev = ev if ev is not None and math.isfinite(ev) else None
-        extruding = ev is not None and (ev > self.e + 1e-9 if self.e_absolute else ev > 1e-9)
+        # Absolute E with the coordinate unknown: any E may be an extrusion.
+        extruding = ev is not None and ((not self.e_known or ev > self.e + 1e-9) if self.e_absolute else ev > 1e-9)
         if arc and ("I" in a or "J" in a):
             turns = a.get("P", 0.0)
             path = self.arc_points(nx, ny, a.get("I", 0.0), a.get("J", 0.0), arc, int(turns) if math.isfinite(turns) else 0)
@@ -457,6 +466,7 @@ class Walker:
         if self.depth:
             self.block_xy = self.block_xy or nx != self.x or ny != self.y
             self.block_z = self.block_z or nz != self.z
+            self.block_e = self.block_e or ev is not None
         known = self.kx and self.ky and self.kz
         if not known:
             self.lost(min(self.z, nz))

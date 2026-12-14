@@ -282,8 +282,17 @@ class CodeRabbitTest(unittest.TestCase):
         self.assertEqual([], sequence.problems(start + "; CHANGE_LAYER\nG1 X60 Y6 Z0.2\nG1 X61 Y6 E1\n"))
 
     def test_relative_e_carries_the_extruder_on(self):
-        g = HEADER + column() + "G1 Z21\nG1 X100 Y100\nM83\nG1 E1\nM82\nG1 X100 Y100 Z1\nG1 X25 Y20 E1\n"
-        self.assertFalse(any("the 2nd" in p for p in sequence.problems(g)))
+        # E1 off the plate, then M82: a move to E1 on the plate is a travel (homing then is fine), to E2 an extrusion.
+        start = HEADER + "; CHANGE_LAYER\nG92 E0\nM83\nG1 X10 Y-5 Z5\nG1 X12 Y-5 E1\nM82\n"
+        self.assertEqual([], sequence.problems(start + "G1 X50 Y50 E1\nG28\n"))
+        self.assertTrue(any("G28 drives" in p for p in sequence.problems(start + "G1 X50 Y50 E2\nG28\n")))
+
+    def test_e_inside_a_block_the_printer_may_skip(self):
+        skipped = HEADER + "; CHANGE_LAYER\nG92 E0\nM82\nG1 X10 Y-5 Z5\nM622 J1\nG1 E5\nM623\n"
+        self.assertTrue(any("G28" in p for p in sequence.problems(skipped + "G1 X50 Y50 E3\nG28\n")))
+        self.assertEqual([], sequence.problems(skipped + "G92 E0\nG1 X50 Y50 E0\nG28\n"))
+        reset = HEADER + "; CHANGE_LAYER\nM82\nG1 X10 Y-5 Z5\nM622 J1\nG92 E0\nM623\n"
+        self.assertTrue(any("G28" in p for p in sequence.problems(reset + "G1 X50 Y50 E0\nG28\n")))
 
     def test_blocks_that_change_modes(self):
         base = HEADER + column() + "G1 Z21\nG1 X200 Y200\n"
