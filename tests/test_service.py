@@ -224,6 +224,35 @@ class FtpsTest(unittest.TestCase):
                 server.upload("192.0.2.1", "WRONG", "secret", "test.3mf", b"data")
             ftp.login.assert_not_called()
 
+    def test_upload_counts_when_the_printer_stored_the_file_but_never_confirmed(self):
+        # The A1 writes the whole file and then stays silent or drops the session instead of answering the STOR.
+        for failure in [TimeoutError("timed out"), ConnectionResetError("reset")]:
+            with self.subTest(failure=failure), patch.object(server, "ImplicitFtps") as cls, patch.object(server.time, "sleep"):
+                ftp = cls.return_value
+                ftp.sock.getpeercert.return_value = {"subject": ((('commonName', 'SN'),),)}
+                ftp.storbinary.side_effect = failure
+                ftp.size.return_value = 4
+                self.assertEqual("cache/test.3mf", server.upload("192.0.2.1", "SN", "secret", "test.3mf", b"data"))
+                ftp.size.assert_called_once_with("/cache/test.3mf")
+
+    def test_upload_fails_when_the_stored_file_is_missing_or_incomplete(self):
+        for size in [None, 2]:
+            with self.subTest(size=size), patch.object(server, "ImplicitFtps") as cls, patch.object(server.time, "sleep"):
+                ftp = cls.return_value
+                ftp.sock.getpeercert.return_value = {"subject": ((('commonName', 'SN'),),)}
+                ftp.storbinary.side_effect = TimeoutError("timed out")
+                ftp.size.return_value = size
+                with self.assertRaises(TimeoutError):
+                    server.upload("192.0.2.1", "SN", "secret", "test.3mf", b"data")
+
+    def test_upload_ignores_a_failing_goodbye_after_the_file_is_stored(self):
+        with patch.object(server, "ImplicitFtps") as cls:
+            ftp = cls.return_value
+            ftp.sock.getpeercert.return_value = {"subject": ((('commonName', 'SN'),),)}
+            ftp.quit.side_effect = ConnectionResetError("reset")
+            self.assertEqual("cache/test.3mf", server.upload("192.0.2.1", "SN", "secret", "test.3mf", b"data"))
+            ftp.close.assert_called()
+
     def test_data_connection_reuses_control_tls_session(self):
         context = Mock(spec=ssl.SSLContext)
         ftp = server.ImplicitFtps(context=context)
