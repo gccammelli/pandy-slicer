@@ -226,7 +226,7 @@ class FtpsTest(unittest.TestCase):
 
     def test_upload_counts_when_the_printer_stored_the_file_but_never_confirmed(self):
         # The A1 writes the whole file and then stays silent or drops the session instead of answering the STOR.
-        for failure in [TimeoutError("timed out"), ConnectionResetError("reset")]:
+        for failure in [TimeoutError("timed out"), ConnectionResetError("reset"), EOFError()]:
             with self.subTest(failure=failure), patch.object(server, "ImplicitFtps") as cls, patch.object(server.time, "sleep"):
                 ftp = cls.return_value
                 ftp.sock.getpeercert.return_value = {"subject": ((('commonName', 'SN'),),)}
@@ -245,13 +245,33 @@ class FtpsTest(unittest.TestCase):
                 with self.assertRaises(TimeoutError):
                     server.upload("192.0.2.1", "SN", "secret", "test.3mf", b"data")
 
+    def test_upload_waits_for_the_printer_to_finish_writing(self):
+        with patch.object(server, "ImplicitFtps") as cls, patch.object(server.time, "sleep"):
+            ftp = cls.return_value
+            ftp.sock.getpeercert.return_value = {"subject": ((('commonName', 'SN'),),)}
+            ftp.storbinary.side_effect = TimeoutError("timed out")
+            ftp.size.side_effect = [None, 2, 4]
+            self.assertEqual("cache/test.3mf", server.upload("192.0.2.1", "SN", "secret", "test.3mf", b"data"))
+            self.assertEqual(3, ftp.size.call_count)
+
+    def test_upload_raises_the_original_error_when_the_size_check_fails_too(self):
+        with patch.object(server, "ImplicitFtps") as cls, patch.object(server.time, "sleep"):
+            ftp = cls.return_value
+            ftp.sock.getpeercert.return_value = {"subject": ((('commonName', 'SN'),),)}
+            ftp.storbinary.side_effect = TimeoutError("timed out")
+            ftp.size.side_effect = ConnectionResetError("reset")
+            with self.assertRaisesRegex(TimeoutError, "timed out"):
+                server.upload("192.0.2.1", "SN", "secret", "test.3mf", b"data")
+
     def test_upload_ignores_a_failing_goodbye_after_the_file_is_stored(self):
         with patch.object(server, "ImplicitFtps") as cls:
             ftp = cls.return_value
             ftp.sock.getpeercert.return_value = {"subject": ((('commonName', 'SN'),),)}
-            ftp.quit.side_effect = ConnectionResetError("reset")
-            self.assertEqual("cache/test.3mf", server.upload("192.0.2.1", "SN", "secret", "test.3mf", b"data"))
-            ftp.close.assert_called()
+            for failure in [ConnectionResetError("reset"), EOFError()]:
+                with self.subTest(failure=failure):
+                    ftp.quit.side_effect = failure
+                    self.assertEqual("cache/test.3mf", server.upload("192.0.2.1", "SN", "secret", "test.3mf", b"data"))
+                    ftp.close.assert_called()
 
     def test_data_connection_reuses_control_tls_session(self):
         context = Mock(spec=ssl.SSLContext)

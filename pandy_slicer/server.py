@@ -705,7 +705,7 @@ def _stored_size(ip: str, serial: str, code: str, path: str, expected: int, trie
                 ftp.close()
             if size == expected:
                 break
-        except (OSError, ftplib.Error) as e:
+        except ftplib.all_errors as e:
             print(f"Asking the printer for the size of {path}: {type(e).__name__}: {e}")
     return size
 
@@ -715,7 +715,7 @@ def upload(ip: str, serial: str, code: str, name: str, data: bytes) -> str:
     ftp = _ftps(ip, serial, code, TRANSFER_TIMEOUT)
     try:
         ftp.storbinary(f"STOR {path}", io.BytesIO(data))
-    except (OSError, ftplib.Error) as e:
+    except ftplib.all_errors as e:  # all_errors, not just OSError: a clean close from the printer is an EOFError
         # The printer sometimes writes the whole file and then drops the session instead of confirming it. Trust the
         # file, not the confirmation: it counts only if it is there with exactly the size that was sent.
         print(f"The printer ended the transfer with {type(e).__name__}: {e}; checking what it stored")
@@ -727,7 +727,7 @@ def upload(ip: str, serial: str, code: str, name: str, data: bytes) -> str:
         return f"cache/{name}"
     try:
         ftp.quit()
-    except (OSError, ftplib.Error):  # the file is already there; a slow goodbye isn't a failure
+    except ftplib.all_errors:  # the file is already there; a slow goodbye isn't a failure
         ftp.close()
     return f"cache/{name}"
 
