@@ -273,6 +273,66 @@ class FtpsTest(unittest.TestCase):
                     self.assertEqual("cache/test.3mf", server.upload("192.0.2.1", "SN", "secret", "test.3mf", b"data"))
                     ftp.close.assert_called()
 
+    def _printer(self, cls, files, stor_error):
+        """A fake printer holding [files] (path -> size), whose STOR fails without writing anything."""
+        ftp = cls.return_value
+        ftp.sock.getpeercert.return_value = {"subject": ((('commonName', 'SN'),),)}
+
+        def size(path):
+            if path not in files:
+                raise ftplib.error_perm("550 no such file")
+            return files[path]
+
+        def delete(path):
+            if files.pop(path, None) is None:
+                raise ftplib.error_perm("550 no such file")
+
+        ftp.size.side_effect = size
+        ftp.delete.side_effect = delete
+        ftp.storbinary.side_effect = stor_error
+        return ftp
+
+    def test_upload_does_not_trust_an_old_file_of_the_same_size(self):
+        with patch.object(server, "ImplicitFtps") as cls, patch.object(server.time, "sleep"):
+            files = {"/cache/test.3mf": 4}
+            ftp = self._printer(cls, files, ConnectionResetError("reset"))
+            with self.assertRaises(ConnectionResetError):
+                server.upload("192.0.2.1", "SN", "secret", "test.3mf", b"data")
+            ftp.delete.assert_called_once_with("/cache/test.3mf")
+            self.assertEqual({}, files)
+
+    def test_upload_does_not_trust_an_old_file_it_could_not_delete(self):
+        with patch.object(server, "ImplicitFtps") as cls, patch.object(server.time, "sleep"):
+            ftp = self._printer(cls, {"/cache/test.3mf": 4}, TimeoutError("timed out"))
+            ftp.delete.side_effect = ftplib.error_perm("550 permission denied")
+            with self.assertRaises(TimeoutError):
+                server.upload("192.0.2.1", "SN", "secret", "test.3mf", b"data")
+
+    def test_upload_of_a_new_file_ignores_that_there_was_nothing_to_delete(self):
+        with patch.object(server, "ImplicitFtps") as cls:
+            self._printer(cls, {}, None)
+            self.assertEqual("cache/test.3mf", server.upload("192.0.2.1", "SN", "secret", "test.3mf", b"data"))
+
+    def test_upload_does_not_poll_after_a_definite_refusal(self):
+        with patch.object(server, "ImplicitFtps") as cls, patch.object(server.time, "sleep") as sleep:
+            self._printer(cls, {}, ftplib.error_perm("553 not allowed"))
+            with self.assertRaisesRegex(ftplib.error_perm, "553"):
+                server.upload("192.0.2.1", "SN", "secret", "test.3mf", b"data")
+            sleep.assert_not_called()
+
+    def test_upload_stops_asking_for_the_size_after_the_deadline(self):
+        clock = [0.0]
+
+        def sleep(seconds):
+            clock[0] += 25
+
+        with patch.object(server, "ImplicitFtps") as cls, patch.object(server.time, "sleep", sleep), \
+                patch.object(server.time, "monotonic", lambda: clock[0]):
+            ftp = self._printer(cls, {}, TimeoutError("timed out"))
+            with self.assertRaises(TimeoutError):
+                server.upload("192.0.2.1", "SN", "secret", "test.3mf", b"data")
+            self.assertEqual(3, cls.call_count)  # the upload, then two size checks
+
     def test_data_connection_reuses_control_tls_session(self):
         context = Mock(spec=ssl.SSLContext)
         ftp = server.ImplicitFtps(context=context)
