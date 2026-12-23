@@ -38,7 +38,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sequence  # noqa: E402  (next to this file, in the image and in the repository)
@@ -580,18 +580,19 @@ MAX_RESULT_HEADER = 7000
 
 
 def slicer_warnings(log: str, result: dict) -> list:
-    """Every warning of a finished slice, each once: the logged ones in order, then what only result.json has."""
+    """Every warning of a finished slice, each once: result.json's first, then the logged ones in order. An object's name can
+    hold line breaks, so the log can be made to show warnings that aren't real; they can't push out result.json's."""
     found = []
-    for line in log.splitlines():
-        for marker in WARNING_MARKERS:
-            if marker in line:
-                found.append(line.split(marker, 1)[1])
-                break
     plates = result.get("sliced_plates")
     for p in plates if isinstance(plates, list) else []:
         message = p.get("warning_message") if isinstance(p, dict) else None
         if isinstance(message, str):
             found.append(message)
+    for line in log.splitlines():
+        for marker in WARNING_MARKERS:
+            if marker in line:
+                found.append(line.split(marker, 1)[1])
+                break
     cleaned = (w.strip()[:MAX_WARNING_LENGTH] for w in found)
     return list(dict.fromkeys(w for w in cleaned if w))[:MAX_WARNINGS]
 
@@ -639,8 +640,8 @@ def slice_3mf(data: bytes, plate: int, target: str = "", bed_type: str = "auto",
             with open(rj) as f:
                 result = json.load(f)
         if not os.path.exists(out) or result.get("return_code", p.returncode) not in (0, None):
-            msg = result.get("error_string") or [
-                line for line in (p.stderr or p.stdout or "").strip().splitlines() if not WARNING_LINE.match(line)][-5:]
+            lines = (p.stderr or p.stdout or "").strip().splitlines()
+            msg = result.get("error_string") or ([line for line in lines if not WARNING_LINE.match(line)] or lines)[-5:]
             raise RuntimeError(f"Bambu Studio couldn't slice it: {msg}")
         with open(out, "rb") as f:
             sliced = f.read()
@@ -813,6 +814,12 @@ def safe_name(name: str) -> str:
     return f"{name[:80]}.gcode.3mf"
 
 
+def content_disposition(name: str) -> str:
+    """Headers are Latin-1, so a name in another script (测试) goes in filename*, next to a plain one for old clients."""
+    plain = re.sub(r"[^\x20-\x7e]", "_", name)
+    return f'attachment; filename="{plain}"' + ("" if plain == name else f"; filename*=UTF-8''{quote(name, safe='')}")
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "PandySlicer/1"
 
@@ -920,7 +927,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(424, {"error": f"Couldn't put the file on the printer: {e}"})
             return self._json(200, {"path": path, "name": name, "size": len(sliced), **info})
         self._send(200, sliced, "application/octet-stream",
-                   {"X-Pandy-Result": result_header(info), "Content-Disposition": f'attachment; filename="{name}"'})
+                   {"X-Pandy-Result": result_header(info), "Content-Disposition": content_disposition(name)})
 
     def log_message(self, fmt, *args):
         print(f"{self.address_string()} {fmt % args}")

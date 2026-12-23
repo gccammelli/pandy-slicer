@@ -4,6 +4,8 @@
 
 - Bambu Studio's warnings about a plate, such as floating regions without supports, are returned with the sliced file, so
   Pandy can show them before it starts the print. They were dropped before.
+- A model whose name is in another script, such as Chinese or Cyrillic, can be sliced and downloaded. The download failed
+  after slicing before.
 - Sliced files are checked for collisions before they go to the printer, as Pandy checks its own: no move may drive
   the nozzle, the toolhead or the gantry rod into what is already printed, which matters when objects print one after
   another (by object). A file that would is refused, naming the line and the object.

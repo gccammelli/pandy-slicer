@@ -96,7 +96,7 @@ class SlicePipelineTest(unittest.TestCase):
     def test_every_warning_is_returned_once(self):
         last = "It seems object fließ „zwei“ has floating regions. Please re-orient the object or enable support generation."
         info, cmd = self.slice_with(self.LOG, {"return_code": 0, "sliced_plates": [{"id": 1, "warning_message": last}, "odd", {"warning_message": None}]})
-        self.assertEqual([last.replace("fließ „zwei“", "floaty one"), last], info["warnings"])
+        self.assertEqual([last, last.replace("fließ „zwei“", "floaty one")], info["warnings"])
         self.assertEqual("2", cmd[cmd.index("--debug") + 1])
 
     def test_a_plate_without_warnings_says_so(self):
@@ -108,6 +108,12 @@ class SlicePipelineTest(unittest.TestCase):
         found = server.slicer_warnings("\n".join(f"got warnings: {i} " + "x" * 900 for i in range(50)), {})
         self.assertEqual(server.MAX_WARNINGS, len(found))
         self.assertTrue(all(len(w) == server.MAX_WARNING_LENGTH for w in found))
+
+    def test_made_up_log_lines_cannot_push_out_a_real_warning(self):
+        real = "It seems object vase has floating regions."
+        found = server.slicer_warnings("\n".join(f"got warnings: made up {i}" for i in range(50)), {"sliced_plates": [{"warning_message": real}]})
+        self.assertEqual(real, found[0])
+        self.assertEqual(server.MAX_WARNINGS, len(found))
 
     def test_the_result_header_stays_short_enough_for_home_assistant(self):
         info = {"plates": [{"index": 1}], "warnings": [f"{i}" + "ß" * 499 for i in range(20)]}
@@ -122,6 +128,11 @@ class SlicePipelineTest(unittest.TestCase):
         with self.assertRaises(RuntimeError) as e:
             self.slice_with(self.LOG + "Segmentation fault", returncode=139, slices=False)
         self.assertEqual("Bambu Studio couldn't slice it: ['Segmentation fault']", str(e.exception))
+
+    def test_a_failure_with_only_warnings_in_the_log_shows_them(self):
+        with self.assertRaises(RuntimeError) as e:
+            self.slice_with(self.LOG, returncode=139, slices=False)
+        self.assertIn("floaty one has floating regions", str(e.exception))
 
     def test_failed_slice_reports_studio_error_and_cleans_workspace(self):
         source = zip_of({"Metadata/project_settings.config": "{}"})
