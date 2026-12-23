@@ -128,7 +128,7 @@ class SliceTest(unittest.TestCase):
             out = Path(cmd[cmd.index("--outputdir") + 1])
             (out / "sliced.gcode.3mf").write_bytes(zip_of({"Metadata/plate_1.gcode": gcode(START)}))
             (out / "result.json").write_text('{"return_code":0}')
-            return SimpleNamespace(returncode=0)
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
 
         with patch.object(server.subprocess, "run", side_effect=run), patch.object(server, "conversion", return_value=(["--load-settings", "preset"], "A1")):
             result, info = server.slice_3mf(source, 1, "X1")
@@ -188,7 +188,7 @@ class SliceTest(unittest.TestCase):
         def run(cmd, **kwargs):
             out = Path(cmd[cmd.index("--outputdir") + 1])
             (out / "sliced.gcode.3mf").write_bytes(sliced)
-            return SimpleNamespace(returncode=0)
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
 
         with patch.object(server.subprocess, "run", side_effect=run):
             result, info = server.slice_3mf(source, 1)

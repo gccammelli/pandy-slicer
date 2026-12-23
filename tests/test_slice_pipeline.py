@@ -54,7 +54,7 @@ class SlicePipelineTest(unittest.TestCase):
                 f.write(zip_of({"Metadata/plate_1.gcode": gcode(START), "Metadata/slice_info.config": '<config><plate><metadata key="index" value="1"/><metadata key="prediction" value="42.5"/><metadata key="weight" value="3.2"/><filament id="1" type="PLA"/></plate></config>'}))
             with open(os.path.join(out, "result.json"), "w") as f:
                 json.dump({"return_code": 0}, f)
-            return Mock(returncode=0)
+            return Mock(returncode=0, stdout="", stderr="")
 
         with patch.object(server.subprocess, "run", side_effect=studio), patch.object(server, "conversion", return_value=(["--load-settings", "preset"], "old printer")):
             sliced, info = server.slice_3mf(source, 1, "new printer")
@@ -66,6 +66,62 @@ class SlicePipelineTest(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(sliced)) as z:
             self.assertEqual(b"picture", z.read("Metadata/plate_1.png"))
         self.assertTrue(all(not os.path.exists(w) for w in workspaces))
+
+    def slice_with(self, stdout="", result=None, returncode=0, slices=True):
+        """Slices with a stand-in for Bambu Studio that logs [stdout] and reports [result]; returns (info, its command)."""
+        commands = []
+
+        def studio(cmd, **kwargs):
+            commands.append(cmd)
+            out = cmd[cmd.index("--outputdir") + 1]
+            if slices:
+                with open(os.path.join(out, "sliced.gcode.3mf"), "wb") as f:
+                    f.write(zip_of({"Metadata/plate_1.gcode": gcode(START)}))
+            if result is not None:
+                with open(os.path.join(out, "result.json"), "w") as f:
+                    json.dump(result, f)
+            return Mock(returncode=returncode, stdout=stdout, stderr="")
+
+        with patch.object(server.subprocess, "run", side_effect=studio):
+            _, info = server.slice_3mf(zip_of({"Metadata/project_settings.config": "{}"}), 1)
+        return info, commands[0]
+
+    # Real lines: Bambu Studio 02.08.02.61 and 02.09.02.65 (which adds the source position) with --debug 2.
+    LOG = ("[2026-12-23 13:52:55.513807] [0x00007fc710316600] [warning] [BambuStudio.cpp:1917 run] cli mode, Current BambuStudio Version 02.09.02.65\n"
+           "[2026-12-23 13:52:55.891569] [0x00007f8865090600] [warning] [BambuStudio.cpp:8177 run] plate 1: found NON_CRITICAL slicing warnings: "
+           "It seems object floaty one has floating regions. Please re-orient the object or enable support generation.\n"
+           "[2026-12-23 13:52:56.652949] [0x00007ffa8a2da540] [warning] plate 1: found NON_CRITICAL slicing warnings: "
+           "It seems object fließ „zwei“ has floating regions. Please re-orient the object or enable support generation.\n")
+
+    def test_every_warning_is_returned_once(self):
+        last = "It seems object fließ „zwei“ has floating regions. Please re-orient the object or enable support generation."
+        info, cmd = self.slice_with(self.LOG, {"return_code": 0, "sliced_plates": [{"id": 1, "warning_message": last}, "odd", {"warning_message": None}]})
+        self.assertEqual([last.replace("fließ „zwei“", "floaty one"), last], info["warnings"])
+        self.assertEqual("2", cmd[cmd.index("--debug") + 1])
+
+    def test_a_plate_without_warnings_says_so(self):
+        info, _ = self.slice_with(self.LOG.splitlines()[0], {"return_code": 0, "sliced_plates": [{"id": 1, "warning_message": ""}]})
+        self.assertEqual([], info["warnings"])
+        self.assertEqual([], server.slicer_warnings("", {"sliced_plates": None}))
+
+    def test_a_flood_of_warnings_is_cut(self):
+        found = server.slicer_warnings("\n".join(f"got warnings: {i} " + "x" * 900 for i in range(50)), {})
+        self.assertEqual(server.MAX_WARNINGS, len(found))
+        self.assertTrue(all(len(w) == server.MAX_WARNING_LENGTH for w in found))
+
+    def test_the_result_header_stays_short_enough_for_home_assistant(self):
+        info = {"plates": [{"index": 1}], "warnings": [f"{i}" + "ß" * 499 for i in range(20)]}
+        header = server.result_header(info)
+        self.assertLessEqual(len(header), server.MAX_RESULT_HEADER)
+        self.assertEqual(info["warnings"][:2], json.loads(header)["warnings"])
+        self.assertEqual([{"index": 1}], json.loads(header)["plates"])
+        self.assertEqual(20, len(info["warnings"]))
+        self.assertEqual({"plates": [], "warnings": ["a"]}, json.loads(server.result_header({"plates": [], "warnings": ["a"]})))
+
+    def test_warnings_are_not_given_as_the_reason_for_a_failure(self):
+        with self.assertRaises(RuntimeError) as e:
+            self.slice_with(self.LOG + "Segmentation fault", returncode=139, slices=False)
+        self.assertEqual("Bambu Studio couldn't slice it: ['Segmentation fault']", str(e.exception))
 
     def test_failed_slice_reports_studio_error_and_cleans_workspace(self):
         source = zip_of({"Metadata/project_settings.config": "{}"})

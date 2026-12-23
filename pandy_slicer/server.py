@@ -2,7 +2,8 @@
 
 GET  /health                   -> {"ok": true, "version": "..."}
 GET  /settings                 -> supported advanced process settings
-POST /slice?plate=1            body: the .3mf -> the sliced .gcode.3mf (headers X-Pandy-Result: JSON summary)
+POST /slice?plate=1            body: the .3mf -> the sliced .gcode.3mf (headers X-Pandy-Result: JSON summary, whose
+                               "warnings" lists what Bambu Studio warned about the plate, such as floating regions)
      &bed_type=<Bambu bed code> optionally overrides the selected plate's bed metadata before slicing
      &filament_type=PETG       plain models only (an STL): the filament's type, as Bambu's or a generic preset for the printer
      &filament_color=%23RRGGBB plain models only: its colour (the printer's default for the type when absent)
@@ -10,8 +11,8 @@ POST /slice?plate=1            body: the .3mf -> the sliced .gcode.3mf (headers 
                                keeping the designer's changed settings, as Bambu Studio's printer switch does
      X-Pandy-Slicer-Settings   optional JSON object of validated global process overrides
 POST /slice?plate=1&upload=1   same, then puts the file on the printer over FTPS and answers JSON
-                               {"path": "cache/<name>.gcode.3mf", "plate": 1, ...}; the printer's address, serial and
-                               access code come in the X-Printer-Ip, X-Printer-Serial and X-Printer-Code headers.
+                               {"path": "cache/<name>.gcode.3mf", "plates": [...], "warnings": [...]}; the printer's
+                               address, serial and access code come in the X-Printer-Ip, X-Printer-Serial and X-Printer-Code headers.
 
 Requests need "Authorization: Bearer <PANDY_SLICER_TOKEN>", except through Home Assistant's ingress, where Home
 Assistant has already checked who is asking; with no token set, only ingress is let in. upload=1 is accepted only through
@@ -563,6 +564,49 @@ def as_project(data: bytes, bed_type: str = "auto") -> bytes:
     return buf.getvalue()
 
 
+# What Bambu Studio warned about a plate it did slice ("It seems object … has floating regions. …"). The slice is good; the
+# user decides whether to print it. result.json keeps only the last one (one object of several); each is logged at warning
+# level, which the command line leaves out unless asked. Asking doesn't change the G-code.
+WARNING_LOG_ARGS = ["--debug", "2"]
+# A log line at that level: noise in the reason for a failed slice.
+WARNING_LINE = re.compile(r"\[\d{4}-\d\d-\d\d [^\]]*\]\s*\[[^\]]*\]\s*\[warning\]")
+# BambuStudio.cpp: the slicing warnings, and what Print::validate() warns about before slicing.
+WARNING_MARKERS = ("found NON_CRITICAL slicing warnings: ", "got warnings: ")
+MAX_WARNINGS = 20
+MAX_WARNING_LENGTH = 500
+# aiohttp, which carries Home Assistant's ingress, refuses a header over 8190 bytes by default, so the summary in
+# X-Pandy-Result stays below that.
+MAX_RESULT_HEADER = 7000
+
+
+def slicer_warnings(log: str, result: dict) -> list:
+    """Every warning of a finished slice, each once: the logged ones in order, then what only result.json has."""
+    found = []
+    for line in log.splitlines():
+        for marker in WARNING_MARKERS:
+            if marker in line:
+                found.append(line.split(marker, 1)[1])
+                break
+    plates = result.get("sliced_plates")
+    for p in plates if isinstance(plates, list) else []:
+        message = p.get("warning_message") if isinstance(p, dict) else None
+        if isinstance(message, str):
+            found.append(message)
+    cleaned = (w.strip()[:MAX_WARNING_LENGTH] for w in found)
+    return list(dict.fromkeys(w for w in cleaned if w))[:MAX_WARNINGS]
+
+
+def result_header(info: dict) -> str:
+    """[info] as the X-Pandy-Result header. Warnings that don't fit in it are left out, the last ones first: a header that
+    is too long would lose the whole sliced file."""
+    info = dict(info)
+    text = json.dumps(info)
+    while len(text) > MAX_RESULT_HEADER and info.get("warnings"):
+        info["warnings"] = info["warnings"][:-1]
+        text = json.dumps(info)
+    return text
+
+
 def slice_3mf(data: bytes, plate: int, target: str = "", bed_type: str = "auto", filament_type: str = "", filament_color: str = "", settings=None):
     """Slices one plate (0 = all) and returns (sliced 3mf bytes, summary dict). Raises RuntimeError with Bambu's message."""
     settings = parse_settings(json.dumps(settings)) if settings else {}
@@ -586,15 +630,17 @@ def slice_3mf(data: bytes, plate: int, target: str = "", bed_type: str = "auto",
         # --export-3mf takes a bare name: Bambu Studio puts it in --outputdir.
         extra, converted_from = conversion(healed, target, filament_type, filament_color)
         overrides = [f"--{key.replace('_', '-')}={value}{'%' if SETTINGS_BY_KEY[key].get('unit') == '%' else ''}" for key, value in settings.items()]
-        cmd = [BAMBU, *extra, *overrides, *(["--arrange", "1"] if bare else []), "--slice", str(plate), "--export-3mf", "sliced.gcode.3mf", "--outputdir", out_dir, "--uptodate", src]
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=SLICE_TIMEOUT, cwd=work)
+        cmd = [BAMBU, *WARNING_LOG_ARGS, *extra, *overrides, *(["--arrange", "1"] if bare else []), "--slice", str(plate), "--export-3mf", "sliced.gcode.3mf", "--outputdir", out_dir, "--uptodate", src]
+        # The log quotes object names from the project, so it can hold anything: a byte that isn't UTF-8 mustn't fail the slice.
+        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=SLICE_TIMEOUT, cwd=work)
         result = {}
         rj = os.path.join(out_dir, "result.json")
         if os.path.exists(rj):
             with open(rj) as f:
                 result = json.load(f)
         if not os.path.exists(out) or result.get("return_code", p.returncode) not in (0, None):
-            msg = result.get("error_string") or (p.stderr or p.stdout or "").strip().splitlines()[-5:]
+            msg = result.get("error_string") or [
+                line for line in (p.stderr or p.stdout or "").strip().splitlines() if not WARNING_LINE.match(line)][-5:]
             raise RuntimeError(f"Bambu Studio couldn't slice it: {msg}")
         with open(out, "rb") as f:
             sliced = f.read()
@@ -602,6 +648,7 @@ def slice_3mf(data: bytes, plate: int, target: str = "", bed_type: str = "auto",
         check_safe(sliced)
         check_applied_settings(sliced, settings)
         info = summary(sliced, result)
+        info["warnings"] = slicer_warnings((p.stdout or "") + "\n" + (p.stderr or ""), result)
         if settings:
             info["applied_settings"] = settings
         if converted_from:
@@ -873,7 +920,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(424, {"error": f"Couldn't put the file on the printer: {e}"})
             return self._json(200, {"path": path, "name": name, "size": len(sliced), **info})
         self._send(200, sliced, "application/octet-stream",
-                   {"X-Pandy-Result": json.dumps(info), "Content-Disposition": f'attachment; filename="{name}"'})
+                   {"X-Pandy-Result": result_header(info), "Content-Disposition": f'attachment; filename="{name}"'})
 
     def log_message(self, fmt, *args):
         print(f"{self.address_string()} {fmt % args}")
