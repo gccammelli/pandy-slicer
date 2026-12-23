@@ -706,6 +706,7 @@ def _stored_size(ip: str, serial: str, code: str, path: str, expected: int, trie
         try:
             ftp = _ftps(ip, serial, code, min(30, left), min(20, left))
             try:
+                ftp.voidcmd("TYPE I")  # some servers refuse SIZE in the default ASCII mode
                 size = ftp.size(path)
             finally:
                 ftp.close()
@@ -724,8 +725,8 @@ def _remove(ftp, path: str) -> bool:
         try:
             ftp.voidcmd("TYPE I")
             ftp.size(path)
-        except ftplib.error_perm:
-            return True
+        except ftplib.error_perm as e:
+            return str(e).startswith("550")  # "no such file"; any other refusal says nothing about the file
         return False
     return True
 
@@ -735,7 +736,11 @@ def upload(ip: str, serial: str, code: str, name: str, data: bytes) -> str:
     ftp = _ftps(ip, serial, code, TRANSFER_TIMEOUT)
     # A file left by an earlier upload with the same name and size would pass the size check below although nothing
     # new was stored.
-    fresh = _remove(ftp, path)
+    try:
+        fresh = _remove(ftp, path)
+    except BaseException:
+        ftp.close()
+        raise
     try:
         ftp.storbinary(f"STOR {path}", io.BytesIO(data))
     except ftplib.error_perm:  # a definite refusal, nothing to check
