@@ -86,7 +86,9 @@ class HttpTest(unittest.TestCase):
         for error, status in [(subprocess.TimeoutExpired("bambu", 1), 504), (RuntimeError("unsafe"), 422), (zipfile.BadZipFile(), 422), (KeyError("settings"), 422)]:
             with self.subTest(error=error), patch.object(server, "slice_3mf", side_effect=error):
                 self.assertEqual(status, self.request("POST", "/slice", b"PKproject")[0])
-                self.assertFalse(server.LOCK.locked())
+                # The answer is sent just before the lock is released.
+                self.assertTrue(server.LOCK.acquire(timeout=10))
+                server.LOCK.release()
 
     def test_an_unexpected_failure_is_answered_not_dropped(self):
         # A dropped connection shows up as 502 behind Home Assistant's ingress; the caller should get the reason instead.

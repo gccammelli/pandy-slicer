@@ -598,14 +598,18 @@ def slicer_warnings(log: str, result: dict) -> list:
 
 
 def result_header(info: dict) -> str:
-    """[info] as the X-Pandy-Result header. Warnings that don't fit in it are left out, the last ones first: a header that
-    is too long would lose the whole sliced file."""
-    info = dict(info)
-    text = json.dumps(info)
-    while len(text) > MAX_RESULT_HEADER and info.get("warnings"):
-        info["warnings"] = info["warnings"][:-1]
-        text = json.dumps(info)
-    return text
+    """[info] as the X-Pandy-Result header: a header that is too long would lose the whole sliced file. The last warnings are
+    left out first, but one stays: before that goes, the summary is cut to the first plate and the applied settings."""
+    found = info.get("warnings") or []
+    whole = {k: v for k, v in info.items() if k != "warnings"}
+    short = {"plates": info.get("plates", [])[:1], **{k: v for k, v in whole.items() if k == "applied_settings"}}
+    for fewest in (min(1, len(found)), 0):
+        for kept_info in (whole, short):
+            for count in range(len(found), fewest - 1, -1):
+                text = json.dumps({**kept_info, "warnings": found[:count]} if "warnings" in info else kept_info)
+                if len(text) <= MAX_RESULT_HEADER:
+                    return text
+    return json.dumps({"plates": [], "warnings": found[:1]})
 
 
 def slice_3mf(data: bytes, plate: int, target: str = "", bed_type: str = "auto", filament_type: str = "", filament_color: str = "", settings=None):

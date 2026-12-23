@@ -124,6 +124,17 @@ class SlicePipelineTest(unittest.TestCase):
         self.assertEqual(20, len(info["warnings"]))
         self.assertEqual({"plates": [], "warnings": ["a"]}, json.loads(server.result_header({"plates": [], "warnings": ["a"]})))
 
+    def test_a_summary_that_is_too_long_without_its_warnings_is_shortened(self):
+        plate = {"index": 1, "filaments": [{"id": "1", "type": "PLA"}]}
+        settings = {"wall_loops": "3"}
+        for info in ({"plates": [plate], "converted_from": "x" * 9000}, {"plates": [plate] * 400}):
+            header = server.result_header({**info, "applied_settings": settings, "warnings": ["a"]})
+            self.assertEqual({"plates": [plate], "applied_settings": settings, "warnings": ["a"]}, json.loads(header))
+        self.assertEqual({"plates": [], "warnings": ["a"]}, json.loads(server.result_header({"plates": [{"printer": "x" * 9000}], "warnings": ["a"]})))
+        # Almost too long: the warning matters more than where the project came from.
+        nearly = {"plates": [plate], "converted_from": "x" * (server.MAX_RESULT_HEADER - 150), "warnings": ["w" * 400]}
+        self.assertEqual({"plates": [plate], "warnings": ["w" * 400]}, json.loads(server.result_header(nearly)))
+
     def test_warnings_are_not_given_as_the_reason_for_a_failure(self):
         with self.assertRaises(RuntimeError) as e:
             self.slice_with(self.LOG + "Segmentation fault", returncode=139, slices=False)
