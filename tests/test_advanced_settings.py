@@ -98,7 +98,7 @@ class AdvancedSettingsTest(unittest.TestCase):
             with open(os.path.join(out, "sliced.gcode.3mf"), "wb") as f:
                 f.write(zip_of({"Metadata/plate_1.gcode": gcode(START),
                                 "Metadata/project_settings.config": '{"wall_loops":"4","sparse_infill_density":"30%","enable_support":"0"}'}))
-            return Mock(returncode=0)
+            return Mock(returncode=0, stdout="", stderr="")
         with patch.object(server.subprocess, "run", side_effect=studio):
             _, info = server.slice_3mf(source, 1, settings=settings)
         self.assertIn("--wall-loops=4", observed)

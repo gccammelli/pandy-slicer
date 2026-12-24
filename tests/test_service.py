@@ -76,11 +76,19 @@ class HttpTest(unittest.TestCase):
         slicer.assert_called_once_with(b"PKproject", 0, "X1", "hot_plate", "", "")
         self.assertFalse(server.LOCK.locked())
 
+    def test_a_name_in_another_script_can_be_downloaded(self):
+        with patch.object(server, "slice_3mf", return_value=(b"sliced", {"plates": [1]})):
+            status, headers, body = self.request("POST", "/slice?name=%E6%B5%8B%E8%AF%95.3mf", b"PKproject")
+        self.assertEqual((200, b"sliced"), (status, body))
+        self.assertEqual("attachment; filename=\"__.gcode.3mf\"; filename*=UTF-8''%E6%B5%8B%E8%AF%95.gcode.3mf", headers["Content-Disposition"])
+
     def test_slice_failures_release_the_lock(self):
         for error, status in [(subprocess.TimeoutExpired("bambu", 1), 504), (RuntimeError("unsafe"), 422), (zipfile.BadZipFile(), 422), (KeyError("settings"), 422)]:
             with self.subTest(error=error), patch.object(server, "slice_3mf", side_effect=error):
                 self.assertEqual(status, self.request("POST", "/slice", b"PKproject")[0])
-                self.assertFalse(server.LOCK.locked())
+                # The answer is sent just before the lock is released.
+                self.assertTrue(server.LOCK.acquire(timeout=10))
+                server.LOCK.release()
 
     def test_an_unexpected_failure_is_answered_not_dropped(self):
         # A dropped connection shows up as 502 behind Home Assistant's ingress; the caller should get the reason instead.
@@ -128,7 +136,7 @@ class SliceTest(unittest.TestCase):
             out = Path(cmd[cmd.index("--outputdir") + 1])
             (out / "sliced.gcode.3mf").write_bytes(zip_of({"Metadata/plate_1.gcode": gcode(START)}))
             (out / "result.json").write_text('{"return_code":0}')
-            return SimpleNamespace(returncode=0)
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
 
         with patch.object(server.subprocess, "run", side_effect=run), patch.object(server, "conversion", return_value=(["--load-settings", "preset"], "A1")):
             result, info = server.slice_3mf(source, 1, "X1")
@@ -188,7 +196,7 @@ class SliceTest(unittest.TestCase):
         def run(cmd, **kwargs):
             out = Path(cmd[cmd.index("--outputdir") + 1])
             (out / "sliced.gcode.3mf").write_bytes(sliced)
-            return SimpleNamespace(returncode=0)
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
 
         with patch.object(server.subprocess, "run", side_effect=run):
             result, info = server.slice_3mf(source, 1)

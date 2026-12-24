@@ -54,7 +54,7 @@ Don't expose port 8737 to the internet.
 |---|---|
 | `GET /health` | `{"ok": true, "version": "<Bambu Studio version>"}` |
 | `GET /settings` | Versioned list of supported advanced process settings and their allowed values |
-| `POST /slice?plate=1&name=<name>` | body: the 3MF; answers the sliced `.gcode.3mf`, with a JSON summary in `X-Pandy-Result` |
+| `POST /slice?plate=1&name=<name>` | body: the 3MF; answers the sliced `.gcode.3mf`, with a JSON summary in `X-Pandy-Result`. Its `warnings` lists what Bambu Studio warned about the plate, such as floating regions without supports; they never make the slice fail |
 | `X-Pandy-Slicer-Settings` | Optional JSON object of selected settings, for example `{"wall_loops":"3","sparse_infill_density":"20"}`. The response confirms them in `applied_settings` after checking the sliced project. |
 | `&printer=<preset>` | re-target to that Bambu printer preset first, e.g. `Bambu Lab X1 Carbon 0.4 nozzle` |
 | `&upload=1` | also put it on the printer: headers `X-Printer-Ip`, `X-Printer-Serial`, `X-Printer-Code`; answers `{"path": "cache/<name>.gcode.3mf", "plates": […]}`. Only through Home Assistant's ingress, so the access code never travels in plain HTTP; directly, download the sliced file and send it to the printer yourself |
