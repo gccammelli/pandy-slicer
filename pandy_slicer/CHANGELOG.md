@@ -1,14 +1,16 @@
 # Changelog
 
-## Unreleased
+## 1.6.0
 
-- Bambu Studio's warnings about a plate, such as floating regions without supports, are returned with the sliced file, so
-  Pandy can show them before it starts the print. They were dropped before.
+- Bambu Studio's warnings about a plate, such as floating regions without supports, are returned with the sliced file.
+  Pandy versions newer than 1.5.9 show them and ask before the print starts. They were dropped before.
 - A model whose name is in another script, such as Chinese or Cyrillic, can be sliced and downloaded. The download failed
   after slicing before.
 - Sliced files are checked for collisions before they go to the printer, as Pandy checks its own: no move may drive
   the nozzle, the toolhead or the gantry rod into what is already printed, which matters when objects print one after
   another (by object). A file that would is refused, naming the line and the object.
+- Printing works on an A1 that never confirms the upload. When the transfer ends without an answer, the add-on checks
+  whether the whole file is on the printer; before, it reported an error and the print never started. Thanks to override80.
 
 ## 1.5.4
 
