@@ -6,7 +6,10 @@
   begin without a Z hop, material laid from a height or place that isn't known, probing and shifted coordinates after the
   print has begun, and moves written in a way slicers don't.
 - Plates in two filaments for the P3C, H3C and A1 mini are no longer refused by mistake, nor is the P3C's own end code.
-- The check of a large plate takes about 300 MB less memory.
+- The check of a large plate takes about 300 MB less memory, and tall plates in two filaments are checked in seconds
+  instead of minutes.
+- Temperatures count in lower case and after spaces, too, and one that is no plain number is refused.
+- If the check itself fails, the reason says so, and the file is still refused.
 
 ## 1.6.0
 

@@ -386,27 +386,229 @@ class NewestRulesTest(unittest.TestCase):
         self.refused(self.header() + "G1Z0\n; CHANGE_LAYER\nG1 X20 Y20 E1\n", "from a height Pandy does not know")
         self.passes(self.header() + "G1Z0\n; CHANGE_LAYER\nG1 X20 Y20 Z0.2\nG1 X30 Y20 E1\n")
 
-    def test_the_scrape_of_the_prime_tower(self):
-        layers = "".join(f"; CHANGE_LAYER\nG1 Z{k * 0.2:.1f}\nG1 X17 Y220\nG1 X25.9 Y220 E1\nG1 X25.9 Y240 E1\nG1 X17 Y240 E1\nG1 X17 Y220 E1\n" for k in range(1, 51))
+    def test_numbers_and_characters_as_the_app_reads_them(self):
+        base = self.finished()
+        for g in ("G92 Zinf", "G92 Znan", "G92 Z", "G2 X30 Y30 Inan J1 E1", "G1 Z1_0", "G1 X\u00b2", "G1 X\u2460", "G1\u00a0X40", "\x85G1 X40", "\u2003G1 X40", "G\u0661 X40",
+                  "M400\u00a0G1 X40", "M400 \u00a0G1 X40", "M73 P1\u2003G1", "\0G1 X40", "\bG1 X40", "G1\x1b X40", "G1 X40\x7f", "M400 \x0bG1 X40", "\x01M117 a",
+                  "G1\u00df", "\uff271 X40", "M206 X\u00b2", "N\u0665 G1 Z0", "N5 \u00c4 X1", "G1 X" + "9" * 400 + "x"):
+            with self.subTest(g=g[:40]):
+                self.refused(base + g + "\n", "is not written as slicers write it")
+                sequence.problems(self.header() + g + "\nG1 X20 E1\n; CHANGE_LAYER\nG1 X30 Y20 Z5 E1\nG1 Z1\nG1 X20\n")  # nor does it crash in the start sequence
+        for g in ("M117 Gr\u00f6\u00dfe", "; \u00c4\u2003\u0661", "G1 X40 ; \u00c4", "N5 M117 \u00c4"):
+            self.passes(base + g + "\n")
+        # Homing and tool changes at a height that is no number.
+        for g in ("T1", "G28 X\nG1 X5", "G28"):
+            sequence.problems(self.header() + "G1 X20 Y20 Z9\nG1 X30 E1\nG92 Z\n; CHANGE_LAYER\n" + g + "\n")
+        # A CR alone ends a line, too.
+        crash = base + "G1 X150 Y150\nG1 Z1\nG1 X20 Y20\n"
+        for end in ("\r\n", "\r"):
+            self.assertEqual(sequence.problems(crash), sequence.problems(crash.replace("\n", end)))
+        self.assertTrue(sequence.problems(crash))
+        self.refused(base + "; hello\rG1 X150 Y150\rG1 Z1\rG1 X20 Y20\n", "at Z 1 mm")
+        # In the start sequence only where it lays material, or has characters that don't belong in a command.
+        start = self.header()
+        for g in ("G0 Z0x1p3 E1", "G1 X10 Y1f E2", "G1Z5 E1", "G1 X5 X6 E1", "T0 \u00c4", "G1 X5\u00a0Y5", "M400\x1b", "\0G28"):
+            self.refused(start + g + "\n; CHANGE_LAYER\n", "is not written as slicers write it")
+        for g in ("M117 Gr\u00f6\u00dfe", "G0 Z0x1p3", "G1Z5", "G92 E", "G1 X10 Y1f"):
+            self.passes(start + g + "\n; CHANGE_LAYER\n")
+        # A height that is no number, or one without end, is told as the app does.
+        self.assertEqual(["NaN mm", "9223372036854775807 mm", "-9223372036854775808 mm"], [sequence.mm(v) for v in (math.nan, math.inf, -math.inf)])
+        self.assertEqual([1000.0, -0.5, 5.0], [sequence.number_of(v) for v in ("1e3", " -.5 ", "5.")])
+        self.assertEqual([None] * 6, [sequence.number_of(v) for v in ("1_000", "inf", "nan", "\u0665", "\u00b2", "")])
+        # A setting that is no number is as good as none.
+        self.assertEqual((-1e9, -1e9, 1e9, 1e9), sequence.printable_area({"printable_area": "0x0,1_0x5,5x5"}))
+        self.assertEqual(0.0, sequence.hop({"z_hop": "\u0665"}))
+        self.assertEqual(0.0, sequence.hop({"z_hop": "5\x85"}))
+        self.assertEqual("5\x85", sequence.config("; z_hop = 5\x85\n")["z_hop"])
+        self.assertEqual(sequence.clearance({}), sequence.clearance({"extruder_clearance_max_radius": "1_000"}))
+        # U+0085 is no space at the end of a marker.
+        self.assertFalse("\x85" in sequence.TRIMMED)
+        self.assertTrue("\u2003" in sequence.TRIMMED and "\t" in sequence.TRIMMED)
 
-        def tower(model="Bambu Lab P3C", on=1):
-            return self.header(model, f"prime_tower_side_scrape = {on}") + layers + "G1 X25.980 Y219.910\n"
-        comment, dip, rise = "; CP TOOLCHANGE SIDE SCRAPE\nM204 S25000\n", "G1 Z8.500\n", "G1  Y221.910  Z10.000\n"
-        scrape = comment + dip + "M73 P30 R27\n" + rise
+    # Towers and objects as points of a line, and scrapes: see the tests of the same names in the app.
+    PRIME, WALL = "; FEATURE: Prime tower\n", "; FEATURE: Outer wall\n"
+    LOW = "the nozzle, at Z 8.5 mm"
+
+    @staticmethod
+    def layers(*lines, first=1, last=50):
+        return "".join(f"G1 Z{k * 0.2:.1f}\n" + "".join(name + "".join(f"G1 X{x} Y{y}{' E1' if n else ''}\n" for n, (x, y) in enumerate(points))
+                                                          for name, points in lines) for k in range(first, last + 1))
+
+    @staticmethod
+    def ring(x0, y0, x1, y1):
+        return [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]
+
+    @staticmethod
+    def scrape(x, y, dx=0, dy=2, z=10, dip=8.5, dipped=""):
+        return f"G1 Z{z + 5}\nG1 X{x} Y{y}\nG1 Z{z}\n; CP TOOLCHANGE SIDE SCRAPE\nM204 S25000\nG1 Z{dip}\n{dipped}G1 X{x + dx} Y{y + dy} Z{z}\n"
+
+    def scraping(self, model="Bambu Lab P3C", on=1):
+        return self.header(model, f"prime_tower_side_scrape = {on}") + "; CHANGE_LAYER\n"
+
+    def test_the_scrape_of_the_prime_tower(self):
+        tower = self.layers((self.PRIME, self.ring(17, 220, 25, 240)))
+        form = self.scrape(21, 217.8, dipped="M73 P30 R27\n")
         for model in sequence.SIDE_SCRAPE:
-            self.passes(tower(model) + scrape + "G1 X100 Y100\n")
-        # The slicer names the place it is at once more, or a speed alone, before the dip.
-        for stay in ("G1  X25.980 Y219.910  \n", "G1 F600\n"):
-            self.passes(tower() + scrape.replace(dip, stay + dip))
-        self.refused(tower() + scrape.replace(dip, "G1 Y219.8\n" + dip), "the nozzle, at Z 8.5 mm")
+            self.passes(self.scraping(model) + tower + form + "G1 X100 Y100\n")
+        base = self.scraping() + tower
+        comment, dip = "; CP TOOLCHANGE SIDE SCRAPE\n", "G1 Z8.5\n"
+        # With a fan command on the way, with a speed or the place named once more, and with it written 0.001 mm apart.
+        for a, b in ((dip, "M106 S20\n" + dip + "M106 S255\n"), (dip, "G1 F600\n" + dip), (dip, "G1 X21 Y217.8\n" + dip), (dip, "G1 X21.001 Y217.8\n" + dip), (dip, "G1 Z9.8\n")):
+            with self.subTest(b=b):
+                self.assertIn(a, form)
+                self.passes(base + form.replace(a, b))
         low = "the nozzle, at Z 8.5 mm"
-        for g in (dip + rise, comment + dip, comment + dip + "M400\n", scrape.replace("  Z10.000", ""), scrape.replace("Y221.910", "Y225"), scrape + dip + "G1 Y223.9 Z10\n",
-                  scrape.replace("Z8.500", "Z8.500 E1"), "M622 J1\n" + scrape + "M623\n", "; start printing object, unique label id: 1\n" + scrape):
-            with self.subTest(g=g):
-                self.refused(tower() + g, low)
-        self.refused(tower() + scrape.replace("Z8.500", "Z8.4"), "the nozzle, at Z 8.4 mm")
-        self.refused(tower(on=0) + scrape, low)
-        self.refused(tower("Bambu Lab X1 Carbon") + scrape, low)
+        for a, b in ((comment, ""), (dip, dip + "M400\n"), (dip, dip + "G1 Z8.6\n"), (dip, "G1 Y218.5\nG1 Y217.8\n" + dip), (dip, "G1 Z8.5 E1\n"), ("Y219.8 Z10", "Y219.8"), ("X21 Y219.8", "X21.3 Y219.88"),
+                     ("Y219.8 Z10", "Y219.8 Z10 E1"), (comment, "M622 J1\n" + comment), (comment, "; start printing object, unique label id: 1\n" + comment)):
+            with self.subTest(a=a, b=b):
+                self.assertIn(a, form)
+                self.refused(base + form.replace(a, b), low)
+        self.refused(base + form + dip + "G1 Y221.8 Z10\n", low)
+        self.refused(base + form.replace(dip, "G1 Z8.4\n"), "the nozzle, at Z 8.4 mm")
+        self.refused(self.scraping(on=0) + tower + form, low)
+        self.refused(self.scraping("Bambu Lab X1 Carbon") + tower + form, low)
+
+    def test_kept_outlines_are_the_newly_built_ones(self):
+        r = random.Random(184)
+        for n in range(20):
+            b, laid = sequence.Bucket("a"), []
+            for _ in range(200):
+                for k in range(400 if r.random() < 0.08 else r.randrange(4)):
+                    top = (r.randrange(1, 60) if r.random() < 0.2 else k % 3 + len(laid) // 200 + 1) * 0.2
+                    p = (r.randrange(-40, 40) / 2, r.randrange(-40, 40) / 2)
+                    b.add(top, p)
+                    laid.append((round(top * 1000) / 1000, p))
+                for _ in range(r.randrange(3)):
+                    z = r.randrange(-1, 62) * 0.2 + r.choice((0, 0.1))
+                    self.assertEqual(set(sequence.hull([p for top, p in laid if top > z])), set(b.above(z)), f"{n}, above {z}")
+
+    def test_heights_are_never_taken_for_lower_than_laid(self):
+        r = random.Random(1840)
+        def p():
+            return r.uniform(-6, 36), r.uniform(4, 46)
+        def on_plate(q):
+            return 0 <= q[0] <= 30 and 10 <= q[1] <= 40
+        for _ in range(300):
+            h, lines = sequence.Heights(0, 10, 30, 40), [(p(), p(), 1.2 if r.random() < 0.5 else r.randrange(1, 30) / 10) for _ in range(r.randrange(1, 4))]
+            for line in lines:
+                h.add(*line)
+            # Often right beside one of the lines, anywhere along it.
+            (c, d, _), f = lines[0], r.random()
+            a = p() if r.random() < 0.5 else (c[0] + (d[0] - c[0]) * f + r.uniform(-0.38, 0.38), c[1] + (d[1] - c[1]) * f + r.uniform(-0.38, 0.38))
+            b = a if r.random() < 0.25 else (a[0] + r.uniform(-2, 2), a[1] + r.uniform(-2, 2))
+            if any(top > 1.1 and on_plate(c) and on_plate(d) and sequence.segment_segment(a, b, c, d) < 0.55 for c, d, top in lines):
+                self.assertFalse(h.clear(a, b, 1.0))
+            if all(sequence.segment_segment(a, b, c, d) > 6 for c, d, top in lines):
+                self.assertTrue(h.clear(a, b, 1.0))
+            self.assertTrue(h.clear(a, b, 3.1))
+
+    def test_only_the_part_of_a_line_on_the_plate_is_mapped(self):
+        def lines(*p):
+            h = sequence.Heights(0, 10, 30, 40)
+            h.add(p[:2], p[2:], 3.0)
+            return h
+
+        def clear(h, x, y):
+            return h.clear((x, y), (x, y), 1.0)
+        for far in (50, 1e4, 999_000):
+            for h in (lines(-far, 25, far, 25), lines(far, 25, -far, 25)):
+                self.assertEqual([(False, True)] * 31, [(clear(h, x, 25.4), clear(h, x, 32)) for x in range(31)])
+            for h in (lines(15 - far, 25 - far, 15 + far, 25 + far), lines(15 + far, 25 + far, 15 - far, 25 - far)):
+                self.assertFalse(any(clear(h, x, x + 10.4) for x in range(31)))
+        for h in (lines(-1e5, 5, 1e5, 5), lines(-20, 20, 10, 0), lines(40, 0, 40, 100), lines(-3, 9, -3, 9)):
+            self.assertTrue(all(clear(h, x, y) for x in range(0, 31, 3) for y in range(10, 41, 3)))
+        # The highest counts, whether it is laid first or last.
+        for tops in ((3, 0.5), (0.5, 3)):
+            h = sequence.Heights(0, 10, 30, 40)
+            for top in tops:
+                h.add((5, 25), (25, 25), top)
+            self.assertFalse(any(clear(h, x, 25.4) for x in range(5, 26)))
+        for far in (1e9, 1e300, math.inf, math.nan):
+            self.assertFalse(clear(lines(15, 25, far, 25), 3, 12))
+        self.assertFalse(clear(lines(1, 11, 2, 11), math.nan, 25))
+        g = self.scraping() + self.layers((self.PRIME, self.ring(17, 220, 25, 240)))
+        self.refused(g + self.WALL + "G1 X1000000000 Y100 E1\n" * 50 + "G1 X-1000000000 E1\n" + self.scrape(21, 217.8), self.LOW)
+        self.passes(g + self.WALL + "G1 X100 Y100\nG1 X100000 Y100 E1\nG1 X100 Y100\n" * 50 + self.scrape(21, 217.8))
+
+    def test_a_scrape_comes_from_outside_the_tower(self):
+        scrape, ring = self.scrape, self.ring
+        square = self.scraping() + self.layers((self.PRIME, ring(17, 220, 25, 240)))
+        for g in (scrape(21, 217.8), scrape(21, 217.8) * 10, scrape(21, 242.2, dy=-2), scrape(14.8, 230, 2, 0), scrape(27.2, 230, -2, 0), scrape(21, 217.88)):
+            with self.subTest(g=g[:30]):
+                self.passes(square + g)
+        for g in (scrape(21, 230), scrape(21, 230) * 10, scrape(21, 222.2, dy=-2), scrape(25, 230), scrape(21, 218.5), scrape(21, 217.8, dy=0), scrape(21, 217.8, dy=-2), scrape(21, 217.92)):
+            with self.subTest(g=g[:30]):
+                self.refused(square + g, self.LOW)
+        filled = self.scraping() + self.layers((self.PRIME, ring(100, 100, 120, 120)), *((self.PRIME, [(103, 102 + 4 * k), (117, 102 + 4 * k)]) for k in range(5)))
+        self.refused(filled + scrape(106, 108, 2, 0), self.LOW)
+        self.refused(filled + scrape(101.5, 104, 1, 0), self.LOW)
+
+    def test_a_scrape_may_begin_between_the_ribs_of_a_tall_tower(self):
+        scrape = self.scrape
+        star = [(60, 90), (80, 107), (100, 90), (104, 94), (90, 112), (104, 130), (100, 134), (80, 117), (60, 134), (56, 130), (70, 112), (56, 94), (60, 90)]
+        g = self.scraping() + self.layers((self.PRIME, star))
+        self.passes(g + scrape(80, 104.8))
+        self.passes(g + scrape(92.2, 112, -2, 0))
+        # Over the wall, to a rib, out of the star's middle, and along the gap, where the way out leads through a rib.
+        for s in (scrape(80, 105.5), scrape(77, 101.8, -1.6, 1.2), scrape(80, 112), scrape(80, 100, 1.5, 0)):
+            self.refused(g + s, self.LOW)
+        # Nor out through the gap that every wall has where its line begins and ends: the way out is as wide as the nozzle.
+        for w in (1, 3):
+            seam = self.scraping() + self.layers((self.PRIME, [(110 + w / 2, 100), (120, 100), (120, 120), (100, 120), (100, 100), (110 - w / 2, 100)])) + scrape(110, 110)
+            self.refused(seam, self.LOW) if w == 1 else self.passes(seam)
+        c = self.scraping() + self.layers((self.PRIME, [(100, 100), (100, 120), (120, 120), (120, 100)]))
+        self.passes(c + scrape(110, 110))
+        self.refused(c + scrape(110, 110, dy=-2), self.LOW)
+
+    def test_a_scrape_keeps_clear_of_what_is_not_the_tower(self):
+        scrape, ring, layers, prime, wall, low = self.scrape, self.ring, self.layers, self.PRIME, self.WALL, self.LOW
+        tower = prime, ring(17, 220, 25, 240)
+        square = self.scraping() + layers(tower)
+        for near, shape in ((5, ring(19, 200, 23, 212.8)), (2, ring(19, 200, 23, 215.8)), (0.5, ring(19, 200, 23, 217.3)), (-1, ring(19, 200, 23, 218.8)),
+                            (5, ring(12, 212.8, 30, 245)), (2, ring(15, 215.8, 27, 242))):
+            g = self.scraping() + layers(tower, (wall, shape)) + scrape(21, 217.8)
+            with self.subTest(shape=shape):
+                self.passes(g) if near == 5 else self.assertTrue(sequence.problems(g))
+        box = ring(100, 100, 120, 120) + [p for k in range(5) for p in ((120, 102 + 4 * k), (100, 102 + 4 * k), (100, 104 + 4 * k))]
+        first, last = "; start printing object, unique label id: 1\n", "; stop printing object, unique label id: 1\n"
+        for start in (self.scraping() + layers((wall, box)), self.scraping() + layers(tower, (wall, box)), self.scraping() + first + layers((wall, box)) + last):
+            self.passes(start)
+            for g in (scrape(110, 110), scrape(110, 110) * 10, scrape(110, 97.8), scrape(110, 99)):
+                self.refused(start + g, low)
+        self.refused(self.scraping() + layers((wall, ring(107, 107, 113, 113))) + scrape(110, 109), low)
+        self.passes(self.scraping() + layers((wall, ring(102, 102, 118, 118))) + scrape(110, 109))
+        # An object that is named as the tower is scraped like one; with a label it is an object, whatever it is named.
+        self.passes(self.scraping() + layers((prime, box)) + scrape(110, 97.8))
+        self.refused(self.scraping() + layers((prime, box)) + scrape(110, 110), low)
+        self.refused(self.scraping() + first + layers((prime, box)) + last + scrape(110, 97.8), low)
+        self.refused((square + scrape(21, 217.8)).replace(prime, ""), low)
+        brim = self.scraping() + layers((prime, ring(10, 210, 35, 250)), last=1) + layers(tower, first=2, last=8)
+        self.passes(brim + scrape(21, 217.8, z=1.6, dip=0.2))
+        self.refused(brim + scrape(21, 217.8, z=1.6, dip=0.1), "the nozzle, at Z 0.1 mm")
+        # Filament that comes forward before the slicer says what comes next belongs to that; a pile where it begins is in its way.
+        between = f"G1 X21 Y220\nG1 Z10\nG1 E1\n{prime}G1 X25 Y220 E1\nG1 X100 Y100\nG1 E1\n{wall}G1 X120 Y100 E1\n"
+        self.passes(square + wall + between + prime + scrape(21, 217.8))
+        for name in (prime, wall):
+            self.refused(square + name + "G1 X21 Y217.8\nG1 Z10\nG1 E1\n" + scrape(21, 217.8), low)
+        # A pile that no line begins at stays one, whatever is laid next: a labelled object in between, the tower elsewhere, or
+        # nothing.
+        pile, more = "G1 Z15\nG1 X21 Y216\nG1 Z10\nG1 E1\nG1 Z15\n", "G1 X17 Y230\nG1 Z10\nG1 X25 Y230 E1\n"
+        other = first + "G1 X150 Y150\nG1 Z0.2\nG1 X152 Y150 E1\nG1 Z15\n" + last
+        self.passes(square + wall + other + prime + more + scrape(21, 217.8))
+        for name in (wall, prime):
+            for between in (other, "", "G1 X100 Y100\n"):
+                self.refused(square + name + pile + between + prime + more + scrape(21, 217.8), low)
+        # Beside the way, 2 mm from it: too near for anything but the tower. It is the tower's if the tower's next line begins
+        # nearby, but not across an object, nor from afar.
+        aside, following = wall + "G1 Z15\nG1 X23 Y217.8\nG1 Z10\nG1 E1\n", prime + "G1 X21 Y220\nG1 X25 Y220 E1\n"
+        self.passes(square + aside + following + scrape(21, 217.8))
+        self.refused(square + aside + "G1 Z15\n" + other + "G1 X23 Y217.8\nG1 Z10\n" + following + scrape(21, 217.8), low)
+        self.refused(square + aside + prime + "G1 Z15\n" + more + scrape(21, 217.8), low)
+        # The filament that comes forward where the next line begins goes with it, also right after an object.
+        self.passes(square + wall + other + f"G1 X17 Y220\nG1 Z10\nG1 E.8\n{prime}G1 X25 Y220 E1\n" + scrape(21, 217.8))
+        # Without the plate's size, or with an odd one, there is no telling what is near.
+        self.refused((square + scrape(21, 217.8)).replace("; printable_area", "; area"), low)
+        self.refused((square + scrape(21, 217.8)).replace("256x0", "2560x0"), low)
 
     def test_the_a1_minis_purge_at_the_edge(self):
         before = self.header("Bambu Lab A1 mini").replace("0x0,256x0,256x256,0x256", "0x0,180x0,180x180,0x180") + "; CHANGE_LAYER\nG1 X60 Y60 Z0.2\nG1 X80 Y60 E1\n"
