@@ -79,6 +79,7 @@ ROUNDING = 0.002      # of the coordinates in the file: the same place can be wr
 WAY_UP = 0.1
 WAY_OUT = 1.0
 NEARBY = 10.0         # how far the next line may begin from filament laid on the spot that belongs to it
+HUGE = 1e9            # beyond any place, length or speed a slicer writes
 FAR = 1000.0          # past any plate
 ASTRAY = 1e6          # further than any move goes: from here on numbers are too coarse to cut a line to the plate
 DURING_SCRAPE = {"G1", "M73", "M106", "M204"}  # may fall into a scrape: the acceleration, the progress and a fan
@@ -187,6 +188,7 @@ SPACES = " \t\n\x0b\x0c\r\x1c\x1d\x1e\x1f"
 # What the app trims from a comment: every space but U+0085, which it takes for a character.
 TRIMMED = "".join(c for c in map(chr, range(0x3001)) if c.isspace() and c != "\x85")
 # What a command as slicers write it doesn't have: anything but printable ASCII and tabs.
+CHECKSUM = re.compile(r"[0-9]+[ \t]*")  # what follows the "*" of a line number's checksum
 FOREIGN = re.compile(r"[^\t -~]")
 DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 
@@ -194,7 +196,8 @@ DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?
 def number_of(text):
     """The number in text as the app reads one, or None: float() also takes "1_000", "inf" and digits of other scripts."""
     text = text.strip(SPACES)
-    return float(text) if DECIMAL.fullmatch(text) else None
+    value = float(text) if DECIMAL.fullmatch(text) else math.inf
+    return value if math.isfinite(value) else None
 
 
 def printer_model(values: dict):
@@ -418,6 +421,10 @@ class Walker:
         # After homing, a G380 (which may stop early) or a skippable block that moved further than a hop in Z, until a
         # move names a height: material laid there has no known top.
         self.height_lost = None
+        # Whether a line in the start sequence that isn't written as slicers write it has left the head no known height, until
+        # a move names one. The printer makers' own start codes lay material before they name the height again after
+        # homing, so that alone is not refused there; after such a line it is, and a height named later doesn't make up for it.
+        self.astray = False
         # The highest the nozzle can be: z is the lowest. They differ after a G380 and after blocks that may be skipped.
         self.z_high = math.inf
         self.scrape = None
@@ -462,7 +469,8 @@ class Walker:
         code, semicolon, comment = raw.partition(";")
         if semicolon:
             self.comment(comment.strip() if comment.isascii() else comment.strip(TRIMMED))
-        whole, code = code, code.split("*", 1)[0]  # a checksum ends the command
+        whole = code
+        code, star, checksum = code.partition("*")  # a checksum ends the command
         plain = code.isascii() and (code.isprintable() or not FOREIGN.search(code))
         parts = code.split() if plain else [w for w in re.split(f"[{SPACES}]+", code) if w]
         # Whether what comes before the arguments has a character outside ASCII.
@@ -484,24 +492,31 @@ class Walker:
         strict, numbered = g or cmd in M_WITH_AXES, cmd in NUMBERED
         # A control character, or a letter, digit or space outside ASCII, is read one way here and another by a printer: what
         # follows it may be a command of its own. Only a message for the display may have one.
-        strange = foreign or not plain and cmd != "M117"
+        # The same goes for a letter without its number: "M 104 S400".
+        # And for what follows a "*" without being a checksum: "M190*S351".
+        strange = foreign or not plain and cmd != "M117" or written in ("G", "M", "T") or (
+            star != "" and cmd != "M117" and not CHECKSUM.fullmatch(checksum))
         if strange:
             odd = True
+        lays = False
         for w in parts[1:]:
             letter, number = w[0].upper(), w[1:]
+            lays = lays or letter == "E" and number[:1] in "+-.0123456789"  # not "extruderTemp=220"
             good = NUMBER.fullmatch(number)
             if strict and (not "A" <= letter <= "Z" or number and not good) or g and letter in args or numbered and not number:
                 odd = True
-            if good:
-                args[letter] = float(number)
-            elif not number:
+            if not number:
                 if letter.isalpha():
                     args[letter] = math.nan
-            elif letter.isalpha() and (value := number_of(number)) is not None:
-                args[letter] = value
+            elif letter.isalpha():
+                value = float(number) if good else number_of(number)
+                if value is not None and abs(value) <= HUGE:
+                    args[letter] = value
+                elif strict:
+                    odd = True
         # In the start sequence, which is the printer maker's, it isn't refused; but there, too, material is laid nowhere
         # unknown, and nothing is written with strange characters.
-        if odd and (self.printing or strange or g and cmd != "G92" and "E" in args):
+        if odd and (self.printing or strange or g and cmd != "G92" and lays):
             self.report("written", "", f'"{code.strip()[:40]}" is not written as slicers write it, and Pandy does not follow it.')
         away = AWAY.fullmatch(whole) if cmd == "G380" else None
         self.away_to = float(away.group(1)) if away else None
@@ -509,8 +524,10 @@ class Walker:
         # Before the print it isn't refused, but it may have moved the head anywhere, down to the bed too.
         if odd and not self.printing:
             self.lose()
-            self.e_known, self.z = False, min(self.z, 0.0)
-            self.height_lost, self.z_high = MOVED, math.inf
+            # Also where "G92 Z" has left no number.
+            self.x, self.y = (v if math.isfinite(v) else 0.0 for v in (self.x, self.y))
+            self.e_known, self.z = False, self.z if self.z < 0 else 0.0
+            self.height_lost, self.z_high, self.astray = MOVED, math.inf, True
 
     def comment(self, text):
         if text.startswith("start printing object, unique label id:"):
@@ -865,6 +882,8 @@ class Walker:
                 return x0 <= p[0] <= x1 and y0 <= p[1] <= y1
             # The path counts also from a height that isn't known; only without a start there is but its end.
             points = [(nx, ny)] if not (from_x and from_y) else path if all(map(on_plate, path)) else densify(path)
+            if self.astray and any(map(on_plate, points)):
+                self.report("height", "", MOVED)
             # The start sequence's low purge lines are left out altogether: only its tall deposits count.
             if not self.printing and top <= PURGE_HEIGHT:
                 points = []
@@ -872,6 +891,8 @@ class Walker:
                 if on_plate(p):
                     b.add(top, p)
                     self.top = max(self.top, top)
+        if not self.height_lost:
+            self.astray = False
         self.x, self.y, self.z = nx, ny, nz
         if ev is not None:  # relative E moves the coordinate on too, for a later switch to absolute E
             self.e = ev if self.e_absolute else self.e + ev
@@ -953,7 +974,10 @@ class Walker:
 
 
 def canonical(w):
-    """'G01' is 'G1': leading zeros of the number go."""
+    """'G01' is 'G1', 'M620.01' is 'M620.1': leading zeros of the numbers go."""
+    if ".0" in w:
+        whole, _, part = w.partition(".")
+        w = f"{whole}.{part.lstrip('0') or '0'}"
     if len(w) < 3 or w[0] not in "GM" or w[1] != "0":
         return w
     digits = w[1:].lstrip("0")

@@ -517,7 +517,7 @@ def set_bed_type(data: bytes, plate: int, bed_type: str) -> bytes:
 
 # Also with spaces or a line number in front, leading zeros and in lower case, which printers read as well. M620.1 and
 # M620.10 flush at T.
-TEMPERATURE = re.compile(r"^[ \t]*(?:N[0-9]+[ \t]*)?M0*((?:10[49]|14[01]|19[01])(?:\.[0-9]+)?|620\.10?)(?![0-9])([^;*\n]*)", re.M | re.I)
+TEMPERATURE = re.compile(r"^[ \t]*(?:N[0-9]+[ \t]*)?M0*((?:10[49]|14[01]|19[01])(?:\.[0-9]+)?|620\.0*10?)(?![0-9])([^;*\n]*)", re.M | re.I)
 # A letter with a plain number or none, as slicers write them.
 WORD = re.compile(r"[A-Za-z]([+-]?[0-9]+(?:\.[0-9]*)?)?")
 LIMITS = {"M104": MAX_NOZZLE, "M109": MAX_NOZZLE, "M140": MAX_BED, "M190": MAX_BED, "M141": MAX_CHAMBER, "M191": MAX_CHAMBER,
@@ -543,7 +543,7 @@ def check_safe(sliced: bytes):
                 raise RuntimeError("The sliced file lacks the printer's start sequence (homing, bed leveling, purge "
                                    "line), so it isn't safe to print. The profile is missing its printer settings.")
             for m in TEMPERATURE.finditer(g):
-                command = "M" + m.group(1)
+                command = sequence.canonical("M" + m.group(1))
                 limit = LIMITS.get(command) or LIMITS[command.split(".")[0]]  # M109.1 is an M109
                 letters = "Tt" if command.startswith("M620") else "SsRr"  # R is the S that also waits for cooling
                 rest = m.group(2)

@@ -49,7 +49,7 @@ class SafetyTest(unittest.TestCase):
         server.check_safe(zip_of({"Metadata/plate_1.gcode": gcode(START + "M104 S220\nM140 S55\nM1002 S999\n; M104 S999\n")}))
 
     def test_temperatures_count_as_printers_read_them(self):
-        for line in ("M0104 S400", "N5 M104 S400", "n5m0104 s400", "M109 R400", "M109 S200 R400", "M620.1 E F300 T400", "M620.10 A1 T360", "M191 R80", "M109.1 S400", "M104 S200 S400", "M104 S400 S200", " M104 S400", "\tm104 s400", "m190 S150", "M109 R1 s351"):
+        for line in ("M0104 S400", "N5 M104 S400", "n5m0104 s400", "M109 R400", "M109 S200 R400", "M620.1 E F300 T400", "M620.10 A1 T360", "M620.01 T400", "M620.010 T400", "M191 R80", "M109.1 S400", "M104 S200 S400", "M104 S400 S200", " M104 S400", "\tm104 s400", "m190 S150", "M109 R1 s351"):
             with self.subTest(line=line), self.assertRaisesRegex(RuntimeError, "beyond the printer's limit"):
                 server.check_safe(zip_of({"Metadata/plate_1.gcode": gcode(START) + line + "\n"}))
         for line in ("M104 S4\u06600", "M104 S4e2", "M190 S1,5", "m109 s 400", "M104 S -5", "M104 T0S400", "M104S400", "M104 S200 S4x", "M104 S200 400", "M109.1S200", "M0104 S 400", "N5 M104S400", "N5M104 T0S400", "M620.1 E F300T400", "M140 S0x60", "; a\rM104 S4_00"):

@@ -397,6 +397,8 @@ class NewestRulesTest(unittest.TestCase):
         for g in ("M117 Gr\u00f6\u00dfe", "; \u00c4\u2003\u0661", "G1 X40 ; \u00c4", "N5 M117 \u00c4"):
             self.passes(base + g + "\n")
         # Homing and tool changes at a height that is no number.
+        for g in ("T1", "G28 X\nG1 X5"):
+            self.refused(base + "G92 Z\n" + g + "\n", "is not written as slicers write it")
         for g in ("T1", "G28 X\nG1 X5", "G28"):
             sequence.problems(self.header() + "G1 X20 Y20 Z9\nG1 X30 E1\nG92 Z\n; CHANGE_LAYER\n" + g + "\n")
         # A CR alone ends a line, too.
@@ -424,6 +426,41 @@ class NewestRulesTest(unittest.TestCase):
         # U+0085 is no space at the end of a marker.
         self.assertFalse("\x85" in sequence.TRIMMED)
         self.assertTrue("\u2003" in sequence.TRIMMED and "\t" in sequence.TRIMMED)
+
+    def test_material_laid_after_an_odd_line_in_the_start_sequence_is_refused_for_good(self):
+        start, nines = self.header() + "G90\nM83\nG1 X20 Y20 Z2\n", "9" * 400
+        then = "G1 X20 Y20 Z5\n; CHANGE_LAYER\nG1 X30 Y20 Z0.2\nG1 X40 E1\n"
+        for odd in ("G92 Z", "G92 X", "G92 Z.1.2", "G1 Z3e1", "G1 Z30\nG92 Z", "G1Z9", "G1Z30", f"G1 Z{nines}", f"G1 X{nines}", f"G92 Z{nines}", "G1 Z1e9999", "G1 X5 X6", "G92 E", f"G2 X25 Y25 I{nines} J0"):
+            for laid in ("G1 X30 Y20 E1", "G1 E5", "G1 X30 E1\nG1 Z2\nG1 X35 E1", "G2 X30 Y20 I5 J0 E1",
+                         # Nor does a relative move name the height, or one the printer may skip.
+                         "G91\nG1 X1 Y1 Z1\nG90\nG1 X30 Y20 E1", "M622 J1\nG1 X20 Y20 Z3\nM623\nG1 X30 Y20 E1"):
+                with self.subTest(odd=odd[:20], laid=laid):
+                    self.refused(f"{start}{odd}\n{laid}\n{then}", "from a height Pandy does not know")
+        def silent(g):
+            self.assertFalse([p for p in sequence.problems(g) if "from a height" in p], g[-90:])
+        for odd in ("G92 Z", "G1Z9", f"G1 Z{nines}"):
+            for g in ("", "G1 X30 Y20 Z3\nG1 X30 E1\n", "G1 Z3\nG1 E60\nG1 X25 E1\n", "G1 X-20 E5\n"):
+                silent(f"{start}{odd}\n{g}{then}")
+        silent(start + "G28\nG1 X20 Y20\nG1 X30 E1\n" + then)
+        self.passes(start + "G9111 bedTemp=60 extruderTemp=220\n; CHANGE_LAYER\nG1 X30 Y20 Z0.2\nG1 X40 E1\n")  # another maker's own command
+
+    def test_numbers_beyond_any_place_and_bare_letters_are_refused(self):
+        base, start, nines, odd = self.finished(), self.header(), "9" * 400, "is not written as slicers write it"
+        for g in (f"G1 X{nines}", f"G1 E{nines}", f"G1 X20 Y20 E-{nines}", f"G1 Y{nines} E1", f"G1 Z-{nines}", f"G92 E0\nG92 E{nines}\nG1 X20 E1", f"G2 X20 Y30 I-{nines} J0", f"G1 F{nines}", f"G2 X30 Y30 I{nines} J1 E1", f"G3 X30 Y30 R{nines} E1", "G1 Z2000000000", f"G92 E{nines}", f"M206 X{nines}"):
+            self.refused(base + g + "\n", odd)
+        for g in ("G1 E12345678.9 F84000", "G1 X100 Y100 E999999", f"M73 P1 S{nines}", "M204 S1000000", "G4 P4000000", "G4 S999999999"):
+            self.assertFalse([p for p in sequence.problems(base + g + "\n") if odd in p], g[:30])
+        self.refused(start + f"G1 X20 Y20 Z3\nG1 X30 E{nines}\n; CHANGE_LAYER\n", odd)
+        for g in ("M 104 S400", "G 1 Z0", "T 1", "m", "N5 G 1 Z0", "M190*S351", "G1 X20*Z0", "M400*", "N5 G1 X20*7 Z0", "M400*7*8"):
+            self.refused(base + g + "\n", odd)
+            self.refused(start + g + "\n; CHANGE_LAYER\n", odd)
+        self.assertEqual(0.0, sequence.hop({"z_hop": nines}))
+        for g in ("N5 G1 X100 Y20 Z30*71", "M400*7 ", "M400*7 ; a*b", "M117 5*x", "G1 X100 ; *Z0", "M620.010 A1\nM109.00"):
+            self.passes(base + g + "\n")
+        self.refused(base + "G1 Z5\nM620.01 X100 Y100\n", "M620.1 ")
+        # Bambu's own start codes lay material before a move names the height after homing or a skippable block: X1, H2, P3C, A1.
+        for g in ("G1 Z5\nG0 X0 Y1.5 Z0.8\nM622 J1\nG1 Z1\nM623\nG0 X18 E14.3 F60\n", "G28\nG1 E45 F60\n", "G28 X\nG0 X100 Y-0.5\nG1 X120 E10\n", "G28\nG1 X128 Y254\nG1 E10 F1200\n"):
+            self.passes(start + "G90\nM83\n" + g + "G1 X20 Y20 Z5\n; CHANGE_LAYER\nG1 X100 Y100 Z0.2\nG1 X110 E1\n")
 
     # Towers and objects as points of a line, and scrapes: see the tests of the same names in the app.
     PRIME, WALL = "; FEATURE: Prime tower\n", "; FEATURE: Outer wall\n"
