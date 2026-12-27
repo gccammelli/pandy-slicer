@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- The collision check has the same rules as Pandy's again. New refusals: a smooth time-lapse from OrcaSlicer whose layers
+  begin without a Z hop, material laid from a height or place that isn't known, probing and shifted coordinates after the
+  print has begun, and moves written in a way slicers don't.
+- Plates in two filaments for the P3C, H3C and A1 mini are no longer refused by mistake, nor is the P3C's own end code.
+- The check of a large plate takes about 300 MB less memory.
+
 ## 1.6.0
 
 - Bambu Studio's warnings about a plate, such as floating regions without supports, are returned with the sliced file.

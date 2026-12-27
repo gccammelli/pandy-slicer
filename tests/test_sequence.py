@@ -259,7 +259,8 @@ class SecondReviewTest(unittest.TestCase):
     def test_arcs_in_other_planes_and_bad_turns(self):
         g = HEADER + "; CHANGE_LAYER\nG1 X50 Y50 Z0.2\nG1 X51 Y50 E1\nG18\nG2 X60 Z0.2 I5 K0\n"
         self.assertTrue(any("XY plane" in p for p in sequence.problems(g)))
-        self.assertEqual([], sequence.problems(HEADER + column() + "G1 Z21\nG1 X200 Y200\nG2 X210 Y200 I5 J0 P\n"))
+        self.assertEqual([], sequence.problems(HEADER + column() + "G1 Z21\nG1 X200 Y200\nG2 X210 Y200 I5 J0\n"))
+        self.assertIn("not written as slicers write it", sequence.problems(HEADER + column() + "G1 Z21\nG1 X200 Y200\nG2 X210 Y200 I5 J0 P\n")[0])
 
     def test_rod_band_is_the_wider_of_both_engines(self):
         # X1: Bambu Studio 33 mm, OrcaSlicer 34 (half the reach); 30.5 mm away in Y is refused (34 - 3 allowance).
@@ -298,6 +299,121 @@ class CodeRabbitTest(unittest.TestCase):
         base = HEADER + column() + "G1 Z21\nG1 X200 Y200\n"
         self.assertTrue(any("coordinate modes" in p for p in sequence.problems(base + "M622 J1\nG91\nM623\n")))
         self.assertEqual([], sequence.problems(base + "M622 J1\nG91\nG1 Z1\nG90\nM623\nG1 X200 Y200 Z22\n"))
+
+
+class NewestRulesTest(unittest.TestCase):
+    """The rules added to Pandy's SequenceGcode.kt since the first version here, with the cases of its tests."""
+
+    def header(self, model="Bambu Lab X1 Carbon", *settings):
+        return HEADER.replace("Bambu Lab X1 Carbon", model).replace("; print_sequence", "".join(f"; {s}\n" for s in settings) + "; print_sequence")
+
+    def finished(self, model="Bambu Lab X1 Carbon", *settings):
+        return self.header(model, *settings) + "; CHANGE_LAYER\n" + column() + "G90\nG1 Z20.4 F900\n"
+
+    def refused(self, g, text):
+        p = sequence.problems(g)
+        self.assertTrue(any(text in x for x in p), f"{text}: {p}")
+
+    def passes(self, g):
+        self.assertEqual([], sequence.problems(g))
+
+    def test_the_p3cs_end_code(self):
+        away = "G380 S2 Z{} F900 P15000\n".format
+        p3c = self.finished("Bambu Lab P3C")
+        self.passes(p3c + away(30) + "G1 X100 Y200\n" + away(155))
+        bed = "G380 drives the nozzle down to the bed"
+        for g in (away(60) + away(30), away("19.99"), "G91\n" + away(30), "M622 J1\n" + away(30) + "M623\n", "G380 S2 Z30 F1200\n",
+                  "M622 J1\nG1 Z100\nM623\n" + away(30), "G380 S2 Z3e1 F900 P15000\n"):
+            with self.subTest(g=g):
+                self.refused(p3c + g, bed)
+        self.refused(self.finished() + away(30), bed)
+        self.refused(p3c + away(60) + "G1 X80 Y20 E2\n", "from a height Pandy does not know")
+        self.passes(p3c + away(60) + "G1 Z25\nG1 X80 Y20 E2\n")
+        self.assertEqual("Bambu Lab P3C", sequence.printer_model({"inherits_group": '"a";"Bambu Lab P3C 0.4 nozzle"'}))
+
+    def test_nested_blocks_may_each_be_skipped(self):
+        base = self.finished() + "G1 X150 Y150\n"
+        self.refused(base + "M622 J1\nG1 Z5\nM622 J1\nG1 Z50\nM623\nM623\nG1 X20 Y20\n", "Z 5 mm")
+        self.refused(base + "M622 J1\nM622 J1\nG91\nM623\nG90\nM623\n", "coordinate modes")
+        self.refused(base + "M622 J1\nG1 X160\nM622 J1\nM400\nM623\nM623\nG1 Z5\n", "position is not known")
+        self.passes(base + "M622 J1\nG1 Z25\nM622 J1\nG1 Z50\nM623\nM623\nG1 X20 Y20\n")
+
+    def test_a_smooth_timelapse_without_a_hop(self):
+        # OrcaSlicer 2.5.4, P1S: only the block the printer may skip climbs to the next layer.
+        def lapse(z):
+            return f"; CHANGE_LAYER\nM1002 judge_flag timelapse_record_flag\nM622 J1\nG1 X65 Y245 F20000\nG17\nG2 Z{z} I0.86 J0.86 P1\nG1 Y265\nG1 X100\nG1 Y255\nM623\n"
+        tower = "G1 X21 Y224.5 F30000\nG1 E.8 F1800\nG1 X21.5 Y224.5\nG3 X19.5 Y224.7 I-1 J-0.5 E0.09\n"
+        for hop in ("z_hop = 0", "z_hop = 0.4", "z_hop = 5"):
+            start = self.header("Bambu Lab P1S", "timelapse_type = 1", hop) + "G1 Z0.2\n" + lapse("0.2") + tower
+            self.passes(start)
+            self.refused(start + lapse("0.4") + tower, "Slice again with the traditional time-lapse")
+            self.passes(start + lapse("0.4") + "G1 Z0.4\n" + tower)
+        # A block that ends a hop: as far down as the file's own hop.
+        for settings, high, too_high in ((("z_hop = 0.4,0.4",), 20.4, 20.6), (("z_hop = 50",), 25, 25.2), (("z_hop = 0.4", "filament_z_hop = 1.2,nil"), 21.2, 21.4),
+                                         (("z_hop = 5", "filament_z_hop = 0"), 20, 20.2), (("z_hop = nil", "filament_z_hop = -1,nan,inf"), 20, 20.2), ((), 20, 20.2)):
+            for z, text in ((high, None), (too_high, "the printer may skip")):
+                g = self.finished("Bambu Lab P1S", *settings) + f"G1 X150 Y150\nG1 Z{z}\nM622 J1\nG1 Z20\nM623\nG1 X121 Y224.5\nG1 X122 Y224.5 E0.1\n"
+                with self.subTest(settings=settings, z=z):
+                    self.refused(g, text) if text else self.passes(g)
+
+    def test_unknown_heights_places_and_modes(self):
+        start = self.header().replace("G1 Z2\n", "G1 Z2\nG28\n")
+        self.refused(start + "; CHANGE_LAYER\nG1 X20 Y20 E1\n", "from a height Pandy does not know")
+        self.passes(start + "; CHANGE_LAYER\nG1 X20 Y20 Z0.2\nG1 X30 Y20 E1\n")
+        self.refused(self.finished() + "G28 X\nG91\nG1 X5 E1\nG90\n", "at a place Pandy does not know")
+        self.refused(self.header() + "M622 J1\nG91\nM623\n; CHANGE_LAYER\nG1 X20 Y20 Z0.2\n", "coordinate modes")
+        self.passes(self.header() + "M622 J1\nG91\nM623\nG90\n; CHANGE_LAYER\nG1 X20 Y20 Z0.2\n")
+        arc = self.header() + "; CHANGE_LAYER\nG1 X60 Y60 Z0.2\nG18\nG2 X100 Y60 Z30 I20 K0{}\nG17\n"
+        self.refused(arc.format("") + "G1 X101 Y60 E1\n", "from a height Pandy does not know")
+        self.refused(arc.format(" E3"), "lays material along an arc")
+        # A block that moved in Z doesn't hide the line laid after it: at 8 mm across the middle of one at 10 mm.
+        line = self.header("Bambu Lab X1 Carbon", "z_hop = 0.4") + "; CHANGE_LAYER\nG1 X20 Y60 Z10\nM622 J1\nG1 Z10.4\nG1 Z10\nM623\nG1 X150 Y60 E9\nG1 Z30\nG1 X40 Y150\nG1 X85\n"
+        self.refused(line + "G1 Z8\nG1 Y30\n", "the nozzle, at Z 8 mm")
+
+    def test_offsets_probing_and_odd_forms(self):
+        base = self.finished()
+        for g in ("G10 L2 P1 Z-20", "G29.1 Z-0.5", "M206 X50", "M290 Z-1", "G52 Z-5", "G53 G1 Z0"):
+            self.refused(base + g + "\n", "moves the coordinates once the print has begun")
+        for g in ("G38 Z0", "G38.2 Z0", "G38.5 Z0"):
+            self.refused(base + g + "\n", "drives the nozzle down to the bed")
+        for g in ("G1Z0", "G1 X20 Y20Z0", "G1 Z3e1", "G1 Z--5", "N5G1 Z0", "G1 Z0 Z25", "G1 X10 x20", "G1 Z", "G92 E", "G1 X10,Z0", "G1. X10", "G1 X1.2.3", "G1 X.",
+                  "G1 X\u0661", "M206 Z-20X0", "M620.1 E0X10Y20", "T1Z0", "G1 X" + "1" * 100_000 + "Z0"):
+            self.refused(base + g + "\n", "is not written as slicers write it")
+        for g in ("G1 X100. Y+20 Z30.5", "G1 E-.8 F1800", "N5 G1 X100 Y20 Z30*71", "G28 X", "G10", "G29.1", "M620.1 E F523.843 T2", "M117 G1Z0", "G150.3"):
+            self.passes(base + g + "\n")
+        self.refused(self.header() + "; CHANGE_LAYER\nG92 Z0\n", "G92 moves the coordinates once the print has begun")
+        # In the start sequence an odd line isn't refused, but it loses the head's place and height.
+        self.refused(self.header() + "G1Z0\n; CHANGE_LAYER\nG1 X20 Y20 E1\n", "from a height Pandy does not know")
+        self.passes(self.header() + "G1Z0\n; CHANGE_LAYER\nG1 X20 Y20 Z0.2\nG1 X30 Y20 E1\n")
+
+    def test_the_scrape_of_the_prime_tower(self):
+        layers = "".join(f"; CHANGE_LAYER\nG1 Z{k * 0.2:.1f}\nG1 X17 Y220\nG1 X25.9 Y220 E1\nG1 X25.9 Y240 E1\nG1 X17 Y240 E1\nG1 X17 Y220 E1\n" for k in range(1, 51))
+
+        def tower(model="Bambu Lab P3C", on=1):
+            return self.header(model, f"prime_tower_side_scrape = {on}") + layers + "G1 X25.980 Y219.910\n"
+        comment, dip, rise = "; CP TOOLCHANGE SIDE SCRAPE\nM204 S25000\n", "G1 Z8.500\n", "G1  Y221.910  Z10.000\n"
+        scrape = comment + dip + "M73 P30 R27\n" + rise
+        for model in sequence.SIDE_SCRAPE:
+            self.passes(tower(model) + scrape + "G1 X100 Y100\n")
+        low = "the nozzle, at Z 8.5 mm"
+        for g in (dip + rise, comment + dip, comment + dip + "M400\n", scrape.replace("  Z10.000", ""), scrape.replace("Y221.910", "Y225"), scrape + dip + "G1 Y223.9 Z10\n",
+                  scrape.replace("Z8.500", "Z8.500 E1"), "M622 J1\n" + scrape + "M623\n", "; start printing object, unique label id: 1\n" + scrape):
+            with self.subTest(g=g):
+                self.refused(tower() + g, low)
+        self.refused(tower() + scrape.replace("Z8.500", "Z8.4"), "the nozzle, at Z 8.4 mm")
+        self.refused(tower(on=0) + scrape, low)
+        self.refused(tower("Bambu Lab X1 Carbon") + scrape, low)
+
+    def test_the_a1_minis_purge_at_the_edge(self):
+        before = self.header("Bambu Lab A1 mini").replace("0x0,256x0,256x256,0x256", "0x0,180x0,180x180,0x180") + "; CHANGE_LAYER\nG1 X60 Y60 Z0.2\nG1 X80 Y60 E1\n"
+        change = "G1 Z3.2 F1200\nM400\nG1 X180 F18000\nM620.11 S1 I0 E-18 F1200\nM620.1 E F523 T240\nM620.10 A0 F523\nT1\nM73 E99\nG1 Y90 F9000\nM628 S1\nG92 E0\nG1 E18 F523\nM109 S240\nG1 E23.7\n"
+        after = "G1 X-3.5 F18000\nG1 X165 Y90\nG1 Z0.2\nG1 X178 Y90 E1\n"
+        self.passes(before + change + after)
+        for a, b in (("G1 X180", "G1 X179"), ("G1 Y90", "G1 X180 Y90"), ("G1 E18", "G1 X170 E18"), ("G1 E18", "G1 Y100 E18"), ("G1 Y90", "G1 Z3.4\nG1 Y90"), ("T1\n", ""),
+                     ("T1\n", "G28 X\n"), ("T1\n", "T1\nG28 X\n"), ("T1\n", "T1\nG150.3\n"), ("T1\n", "T1\nM622 J1\nM400\nM623\n"), ("T1\n", "T1\nM620.1 X10 Y10\n"), ("T1\n", "G91\nG90\nT1\n")):
+            with self.subTest(a=a, b=b):
+                self.refused(before + change.replace(a, b) + after, "Z 0.2 mm")
+        self.refused(before.replace("A1 mini", "A1") + change + after, "Z 0.2 mm")
 
 
 class ServerTest(unittest.TestCase):

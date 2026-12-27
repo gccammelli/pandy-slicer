@@ -24,7 +24,7 @@ def zip_of(files: dict) -> bytes:
 
 
 def gcode(start: str) -> str:
-    return start + "; CHANGE_LAYER\nG1 X1 E1\n"
+    return start + "; CHANGE_LAYER\nG1 Z0.2\nG1 X1 E1\n"
 
 
 class SafetyTest(unittest.TestCase):
