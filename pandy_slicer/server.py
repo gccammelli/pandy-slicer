@@ -530,6 +530,8 @@ def check_safe(sliced: bytes):
     to the first layer. Also refuses nozzle, bed or chamber temperatures above any Bambu printer's limits, and any move
     that would drive the toolhead into what is already printed (sequence.py: objects printed one after another)."""
     z = zipfile.ZipFile(io.BytesIO(sliced))
+    if not any(re.fullmatch(r"Metadata/plate_\d+\.gcode", n) for n in z.namelist()):
+        raise RuntimeError("Bambu Studio returned a file without a sliced plate, so there is nothing to print")
     for n in z.namelist():
         if re.fullmatch(r"Metadata/plate_\d+\.gcode", n):
             g = z.read(n).decode(errors="replace")

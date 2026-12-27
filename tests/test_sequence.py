@@ -464,6 +464,9 @@ class NewestRulesTest(unittest.TestCase):
                 self.assertIn(a, form)
                 self.refused(base + form.replace(a, b), low)
         self.refused(base + form + dip + "G1 Y221.8 Z10\n", low)
+        # A dip that the end of the file leaves down.
+        for end in ("", "M204 S25000\n", "; end\n"):
+            self.refused(base + "G1 X21 Y217.8\nG1 Z10\n" + comment + dip + end, low)
         self.refused(base + form.replace(dip, "G1 Z8.4\n"), "the nozzle, at Z 8.4 mm")
         self.refused(self.scraping(on=0) + tower + form, low)
         self.refused(self.scraping("Bambu Lab X1 Carbon") + tower + form, low)
@@ -517,6 +520,13 @@ class NewestRulesTest(unittest.TestCase):
                 self.assertFalse(any(clear(h, x, x + 10.4) for x in range(31)))
         for h in (lines(-1e5, 5, 1e5, 5), lines(-20, 20, 10, 0), lines(40, 0, 40, 100), lines(-3, 9, -3, 9)):
             self.assertTrue(all(clear(h, x, y) for x in range(0, 31, 3) for y in range(10, 41, 3)))
+        # Exactly on an edge, also the far ones.
+        for x in (0, 30):
+            h = lines(x, 12, x, 38)
+            self.assertFalse(any(clear(h, abs(x - 0.4), y) for y in range(12, 39)))
+        for y in (10, 40):
+            h = lines(2, y, 28, y)
+            self.assertFalse(any(clear(h, x, 25 + (y - 25) / 15 * 14.6) for x in range(2, 29)))
         # The highest counts, whether it is laid first or last.
         for tops in ((3, 0.5), (0.5, 3)):
             h = sequence.Heights(0, 10, 30, 40)

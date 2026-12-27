@@ -33,6 +33,11 @@ class SafetyTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             server.check_safe(placeholder)
 
+    def test_refuses_a_file_without_a_sliced_plate(self):
+        for files in ({}, {"Metadata/slice_info.config": "<config/>"}, {"Metadata/plate_1.png": "x", "plate_1.gcode": gcode(START)}):
+            with self.subTest(files=list(files)), self.assertRaisesRegex(RuntimeError, "without a sliced plate"):
+                server.check_safe(zip_of(files))
+
     def test_accepts_bambus_start_sequence(self):
         server.check_safe(zip_of({"Metadata/plate_1.gcode": gcode(START)}))
 
