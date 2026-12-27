@@ -448,15 +448,13 @@ class Walker:
 
     def scraping(self, nx, ny, nz, lays):
         """Whether a move to (nx, ny, nz) is the dip or the rise of the scrape under way. After a filament change, Bambu
-        Studio wipes the nozzle on the P3C's and H3C's prime tower: straight down beside it by up to 1.5 mm, and back up to
-        the same height along 2 mm of its side, laying nothing. The nozzle is meant to touch the tower there, so this is let
-        past the check of the nozzle against the tower (check). The comment and the setting that announce it are only text,
-        so what makes it safe is its form: it stays within 2 mm of a place the nozzle had already reached at a height above
-        all of the tower, and it ends at that height. Objects, the toolhead and the rod are checked as ever, and a dip that
-        doesn't rise again is refused after all (end_scrape)."""
+        Studio wipes the nozzle on the P3C's and H3C's prime tower: straight down beside it by up to 1.5 mm, and back up
+        to the same height along 2 mm of its side, laying nothing. The nozzle is meant to touch the tower there, so this
+        is let past the check of the nozzle against the tower (check). The comment and the setting that announce it are
+        only text, so what makes it safe is its form: it stays within 2 mm of a place the nozzle had already reached at
+        a height above all of the tower, and it ends at that height. Objects, the toolhead and the rod are checked as
+        ever, and a dip that doesn't rise again is refused after all (end_scrape)."""
         now = self.scrape
-        if now is None:
-            return False
         far = math.hypot(nx - now.x0, ny - now.y0)
         # Speed alone, or the place it is at.
         if not now.dipped and not lays and far <= ROUNDING and abs(nz - now.z0) <= ROUNDING:

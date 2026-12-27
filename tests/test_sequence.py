@@ -395,6 +395,10 @@ class NewestRulesTest(unittest.TestCase):
         scrape = comment + dip + "M73 P30 R27\n" + rise
         for model in sequence.SIDE_SCRAPE:
             self.passes(tower(model) + scrape + "G1 X100 Y100\n")
+        # The slicer names the place it is at once more, or a speed alone, before the dip.
+        for stay in ("G1  X25.980 Y219.910  \n", "G1 F600\n"):
+            self.passes(tower() + scrape.replace(dip, stay + dip))
+        self.refused(tower() + scrape.replace(dip, "G1 Y219.8\n" + dip), "the nozzle, at Z 8.5 mm")
         low = "the nozzle, at Z 8.5 mm"
         for g in (dip + rise, comment + dip, comment + dip + "M400\n", scrape.replace("  Z10.000", ""), scrape.replace("Y221.910", "Y225"), scrape + dip + "G1 Y223.9 Z10\n",
                   scrape.replace("Z8.500", "Z8.500 E1"), "M622 J1\n" + scrape + "M623\n", "; start printing object, unique label id: 1\n" + scrape):
