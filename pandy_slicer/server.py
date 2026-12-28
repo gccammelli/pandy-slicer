@@ -22,6 +22,7 @@ Standard library only.
 import ftplib
 import glob
 import hmac
+import html
 import io
 import json
 import math
@@ -628,7 +629,8 @@ def part_name(kind: str) -> str:
 
 
 def is_number(text) -> bool:
-    return bool(re.match(r"[+-]?[0-9]", text or ""))
+    """Whether Bambu Studio reads the id [text] as the number it starts with. Longer ones can be too big for it."""
+    return bool(re.match(r"[+-]?[0-9]{1,9}(?![0-9])", text or "")) and "&" not in text
 
 
 def leading_int(text) -> int:
@@ -637,20 +639,24 @@ def leading_int(text) -> int:
     return int(found.group()) if found else 0
 
 
-def build_ids(model: bytes) -> list:
-    """The ids (as they are written) of the objects that the root model document [model] prints, once for each copy."""
-    # Only the build has this attribute there. A pattern for the whole tag takes minutes on a file with thousands of unfinished ones.
-    return [i.decode("utf-8", "replace") for i in re.findall(rb"""\sobjectid\s*=\s*["']([^"']*)""", model[max(model.rfind(b"<build"), 0):])]
+def ids_in(model: bytes, attribute: bytes):
+    """The ids in every [attribute] of the root model document [model], which isn't taken apart, as it can be very big. So they
+    include those in comments and the like: rather too many than one that is hidden behind them."""
+    # What follows the quote is only looked at, so that a quote in a comment can't take the next one along.
+    found = re.finditer(rb"\s" + attribute + rb"""\s*=\s*(?:"(?=([^"]{0,40}))|'(?=([^']{0,40})))""", model)
+    return (html.unescape((m[1] or m[2] or b"").decode("utf-8", "replace")) for m in found)
 
 
 def split_copies(model: bytes) -> set:
     """The objects of which Bambu Studio takes every copy but the first for solid throughout: those with several in a file
-    that it (or OrcaSlicer, in its name) didn't write. [model]: the root model document, of which only the ends are looked at."""
-    for tag in model[:1 << 20].split(b"<resources")[0].split(b"<metadata")[1:]:
-        attributes, _, text = tag.partition(b">")
-        if text.startswith(b"BambuStudio-") and re.search(rb"""\sname\s*=\s*["']Application["']""", attributes):
-            return set()
-    return {i for i, count in Counter(map(leading_int, build_ids(model))).items() if count > 1}
+    that it (or OrcaSlicer, in its name) didn't write. [model]: the root model document."""
+    head = model[:1 << 20].split(b"<resources")[0]
+    tags = [tag.partition(b">") for tag in head.split(b"<metadata")[1:]]
+    by = [text for attributes, _, text in tags if re.search(rb"""\sname\s*=\s*["']Application["']""", attributes)]
+    # Neither slicer writes comments there, which could hide what the file really says.
+    if by and all(text.startswith(b"BambuStudio-") for text in by) and b"<!" not in head:
+        return set()
+    return {i for i, count in Counter(map(leading_int, ids_in(model, b"objectid"))).items() if count > 1}
 
 
 def check_parts(data: bytes, plate: int):
@@ -672,17 +678,28 @@ def check_parts(data: bytes, plate: int):
                 raise RuntimeError("Couldn't check the model's parts: it has two files with their settings")
             if files and files[0].replace("\\", "/").lower() != name:
                 raise RuntimeError("Couldn't check the model's parts: the file with their settings is in the wrong place")
+            # The biggest of thousands of real ones had 145 KB, and four levels. Without limits, a small file made for it
+            # could take up all the memory or keep this busy for minutes.
+            if files and z.getinfo(files[0]).file_size > 4 << 20:
+                raise RuntimeError("Couldn't check the model's parts: the file with their settings is too big")
             text = z.read(files[0]) if files else b""
+            if not text.strip():
+                return ET.Element("config")
+            parser = ET.XMLPullParser(("start", "end"))
+            levels, root = 0, None
             try:
-                root = ET.fromstring(text) if text.strip() else ET.Element("config")
+                for at in range(0, len(text), 1 << 16):
+                    parser.feed(text[at:at + (1 << 16)])
+                    for event, node in parser.read_events():
+                        root = node if root is None else root
+                        levels += 1 if event == "start" else -1
+                        if levels > 5:
+                            raise ValueError
+                parser.close()
+                for _ in parser.read_events():  # raises what the last piece had wrong
+                    pass
             except (ET.ParseError, ValueError, LookupError):
                 raise RuntimeError("Couldn't check the model's parts") from None
-            # Slicers write four levels. Without a limit, a small file with thousands could keep this busy for minutes.
-            level = [root]
-            for _ in range(20):
-                level = [child for node in level for child in node]
-            if level:
-                raise RuntimeError("Couldn't check the model's parts")
             return root
 
         def add(where, node, name):
@@ -709,12 +726,17 @@ def check_parts(data: bytes, plate: int):
             model = z.read(models[0]) if models else b""
             for i in split_copies(model) & known.keys():
                 lost.setdefault(i, set()).update(known[i])
-            printed = build_ids(model)
-            if not all(map(is_number, printed)):
+            # Bambu Studio goes by this file to find the root model. With several, which no slicer writes, it isn't clear which one it takes.
+            links = {r.get("Target", "").lstrip("/") for r in config("_rels/.rels").iter() if r.get("Type", "").endswith("3dmodel")}
+            if links - set(models[:1]):
+                raise RuntimeError("Couldn't check the model's parts: it isn't clear which model is printed")
+            ids = {*ids_in(model, b"id"), *ids_in(model, b"objectid")}
+            # In UTF-16, which no slicer writes, none is found here.
+            if not all(map(is_number, ids)) or model[:1] in (b"\xfe", b"\xff") or 0 in model[:2]:
                 unclear.update(*known.values(), *lost.values())
-            elif printed and models[0] == "3D/3dmodel.model":  # an object that isn't in the file prints nothing
-                ids = set(map(leading_int, printed))
-                lost = {i: names for i, names in lost.items() if i in ids}
+            elif links or models[:1] == ["3D/3dmodel.model"]:  # an object that isn't in the file prints nothing
+                present = set(map(leading_int, ids))
+                lost = {i: names for i, names in lost.items() if i in present}
     plates = {leading_int(meta(p, "plater_id")): {leading_int(meta(i, "object_id")) for i in each(p, "model_instance")} for p in each(settings, "plate")}
     # An object that no plate names counts for each: the slicer goes by where it stands.
     here = plates.get(plate)

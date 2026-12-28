@@ -65,6 +65,17 @@ class SlicePipelineTest(unittest.TestCase):
             made = f'<metadata name="Application">{application}</metadata>' if application else ""
             return {"3D/3dmodel.model": f'<model>{made}<resources/><build>{"""<item objectid="1"/>""" * count}<item objectid="2"/></build></model>'}
 
+        def rels(target):
+            return f'<Relationships><Relationship Target="/a.png" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail"/><Other Target="/3D/3dmodel.model" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/><Relationship Target="/3D/3dmodel.model" Type="3dmodel"/><Relationship Target="{target}" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'
+
+        own = '<metadata name="Application">BambuStudio-02.09.02.65</metadata>'
+        hiding = [
+            '<model><build><item objectid="1"/></build><!--<build><item objectid="8"/>--></model>',
+            '<model><resources><object id="10"><components><component objectid="1"/></components></object></resources><build><item objectid="10"/></build></model>',
+            '<model><resources><object id="1"/></resources><build><item objectid="10"/></build></model>',
+            '<model><build><item objectid="&#49;"/></build></model>', '<!DOCTYPE model [<!ENTITY one "1">]><model><build><item objectid="&one;"/></build></model>',
+            '<model><build><item objectid="4294967297"/></build></model>', '<model><build><item objectid="1"/></build></model>'.encode("utf-16"),
+        ]
         seam = part("precise_seam_center")
         refused = [
             (bambu(seam), 1, "seam parts"), (bambu(part("precise_seam_center", old=True)), 1, "seam parts"), (bambu(part("new_part")), 1, "unknown type"),
@@ -85,6 +96,15 @@ class SlicePipelineTest(unittest.TestCase):
             *(({"Metadata/model_settings.config": bambu(part("modifier_part"))["Metadata/model_settings.config"].replace(a, b, 1)}, 1, "modifiers") for a, b in
               [('<object id="1"', '<object id=" 1"'), ('<object id="1"', "<object"), ('<part id="1"', '<part id=" 1"'), ('<part id="1"', "<part")]),
             ({**bambu(part("modifier_part")), "3D/3dmodel.model": '<model><build><item objectid=" 1"/></build></model>'}, 1, "modifiers"),
+            *(({**bambu(part(k)), "3D/3dmodel.model": copies(count=n)["3D/3dmodel.model"] + '<!--<build><item objectid="9"/>-->'}, 1, name)
+              for k, n, name in (("precise_seam_center", 1, "seam parts"), ("modifier_part", 2, "modifiers"))),
+            # Files made to hide that the object is printed, or that there are copies.
+            *(({**bambu(seam), "3D/3dmodel.model": model}, 1, "seam parts") for model in hiding),
+            *(({**bambu(part("modifier_part")), "3D/3dmodel.model": f'<model>{head}<resources/><build>{items}</build></model>'}, 1, "modifiers") for head, items in (
+                ("", '<!-- objectid=\' --><item objectid="1"/><item objectid="&#49;"/>'), (f"<!--{own}-->", '<item objectid="1"/>' * 2), (own + own.replace("Bambu", "Other"), '<item objectid="1"/>' * 2))),
+            ({**prusa(kind("NegativeVolume")), "3D/3dmodel.model": hiding[1]}, 1, "negative parts"),
+            ({**bambu(seam), "3D/3dmodel.model": "<model/>", "3D/other.model": hiding[1], "_rels/.rels": rels("/3D/other.model")}, 1, "which model"),
+            ({"Metadata/model_settings.config": " " * (5 << 20) + "<config/>"}, 1, "too big"),
             *(({place + "model_settings.config": "<config/>"}, 1, "wrong place") for place in ("./Metadata/", "/Metadata/", "")),
             ({**bambu(seam), "3D/other.model": copies()["3D/3dmodel.model"].replace('"1"', '"3"')}, 1, "seam parts"),  # not surely the one it prints
         ]
@@ -97,7 +117,8 @@ class SlicePipelineTest(unittest.TestCase):
                               ({**bambu(part("modifier_part")), **copies("BambuStudio-02.09.02.65")}, 1), ({**bambu(part("modifier_part")), **copies(count=1)}, 1),
                               ({**bambu(part("modifier_part")), **copies()}, 2), ({**bambu(""), **copies()}, 1),
                               # Not in the file, so nothing of it prints.
-                              ({**bambu(seam), **copies(count=0)}, 1), ({**prusa(kind("NegativeVolume")), **copies(count=0)}, 1)]:
+                              ({**bambu(seam), **copies(count=0)}, 1), ({**prusa(kind("NegativeVolume")), **copies(count=0)}, 1),
+                              ({**bambu(seam), **copies(count=0), "_rels/.rels": rels("/3D/3dmodel.model")}, 1)]:
             with self.subTest(files=files, plate=number):
                 server.check_parts(zip_of(files), number)
 
