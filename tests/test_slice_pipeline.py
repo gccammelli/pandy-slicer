@@ -43,6 +43,42 @@ class SlicePipelineTest(unittest.TestCase):
                 self.assertIn(b"Cool Plate", z.read("Metadata/model_settings.config"))
                 self.assertEqual(cfg, z.read("Metadata/project_settings.config"))
 
+    def test_parts_bambu_studio_would_print_as_solid_are_refused_before_slicing(self):
+        def part(kind, old=False):
+            return f'<part id="1" subtype="normal_part"><metadata key="part_type" value="{kind}"/></part>' if old else f'<part id="1" subtype="{kind}"/>'
+
+        def plate(number, *objects):
+            instances = "".join(f'<model_instance><metadata key="object_id" value="{i}"/></model_instance>' for i in objects)
+            return f'<plate><metadata key="plater_id" value="{number}"/>{instances}</plate>'
+
+        def bambu(first, second="", plates=plate(1, 1) + plate(2, 2)):
+            return {"Metadata/model_settings.config": f'<config><object id="1">{first}</object><object id="2">{second}</object>{plates}</config>'}
+
+        def prusa(volume):
+            return {"Metadata/Slic3r_PE_model.config": f'<config><object id="1"><volume firstid="0" lastid="11"/><volume firstid="12" lastid="23">{volume}</volume></object></config>'}
+
+        def kind(value):
+            return f'<metadata type="volume" key="volume_type" value="{value}"/>'
+
+        seam = part("precise_seam_center")
+        refused = [
+            (bambu(seam), 1, "seam parts"), (bambu(part("precise_seam_center", old=True)), 1, "seam parts"), (bambu(part("new_part")), 1, "unknown type"),
+            (bambu(seam), 0, "seam parts"), (bambu(seam), 3, "seam parts"), (bambu(seam, plates=""), 1, "seam parts"),
+            (bambu(seam, plates=plate(1) + plate(2, 2)), 2, "seam parts"),  # on no plate: it can stand on any
+            (prusa(kind("NegativeVolume")), 1, "negative parts"), (prusa(kind("ParameterModifier")), 1, "modifiers"),
+            (prusa(kind("SupportBlocker")), 1, "support blockers"), (prusa(kind("SupportEnforcer")), 1, "support enforcers"),
+            (prusa(kind("New")), 1, "unknown type"), (prusa('<metadata type="volume" key="modifier" value="1"/>'), 1, "modifiers"),
+            ({"Metadata/model_settings.config": "<config>"}, 1, "Couldn't check"),
+        ]
+        for files, number, reason in refused:
+            with self.subTest(files=files, plate=number), patch.object(server.subprocess, "run") as run, self.assertRaisesRegex(RuntimeError, reason):
+                server.slice_3mf(zip_of({"Metadata/project_settings.config": "{}", **files}), number)
+            run.assert_not_called()
+        known = ("normal_part", "", "negative_part", "modifier_part", "support_blocker", "support_enforcer")
+        for files, number in [(bambu(seam), 2), *((bambu(part(k)), 1) for k in known), (prusa(kind("ModelPart")), 1), (prusa(""), 1), ({}, 1)]:
+            with self.subTest(files=files, plate=number):
+                server.check_parts(zip_of(files), number)
+
     def test_successful_slice_preserves_pictures_summarises_and_cleans_workspace(self):
         source = zip_of({"Metadata/project_settings.config": "{}", "Metadata/plate_1.png": b"picture"})
         workspaces = []

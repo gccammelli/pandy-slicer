@@ -612,10 +612,70 @@ def result_header(info: dict) -> str:
     return json.dumps({"plates": [], "warnings": found[:1]})
 
 
+# The part types Bambu Studio's command line knows; it prints a part of any other type as solid plastic. "ModelPart" and
+# "0" are older files' solid parts.
+BAMBU_PARTS = {"", "0", "normal_part", "ModelPart", "negative_part", "NegativeVolume", "modifier_part", "ParameterModifier",
+               "support_blocker", "SupportBlocker", "support_enforcer", "SupportEnforcer"}
+# PrusaSlicer names its parts in a file of its own, which Bambu Studio's command line doesn't read: all print as solid.
+PRUSA_PARTS = {"NegativeVolume": "negative parts", "ParameterModifier": "modifiers", "SupportBlocker": "support blockers",
+               "SupportEnforcer": "support enforcers"}
+
+
+def check_parts(data: bytes, plate: int):
+    """Refuses a plate (0 = all) with parts that aren't solid but that Bambu Studio would print as solid plastic."""
+    def tag(node):
+        return node.tag.split("}")[-1]
+
+    def meta(node, *keys):
+        found = [m.get("value") for m in node if tag(m) == "metadata" and m.get("key") in keys]
+        return found[-1] if found else None
+
+    helpers = {}  # object id: what its parts are
+    plates = {}  # plate number: the ids of its objects
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        names = {name.lower(): name for name in z.namelist()}
+
+        def config(name):
+            try:
+                return list(ET.fromstring(z.read(names[name])))
+            except KeyError:
+                return []
+            except ET.ParseError:
+                raise RuntimeError("Couldn't check the model's parts") from None
+
+        for node in config("metadata/model_settings.config"):
+            if tag(node) == "object":
+                for part in node:
+                    if tag(part) != "part":
+                        continue
+                    # Older files have the type in the part's metadata, which goes before its attribute.
+                    kind = meta(part, "part_type", "volume_type")
+                    kind = part.get("subtype", "") if kind is None else kind
+                    if kind not in BAMBU_PARTS:
+                        helpers.setdefault(node.get("id"), set()).add("seam parts" if kind.startswith("precise_seam_") else "parts of an unknown type")
+            elif tag(node) == "plate" and (meta(node, "plater_id") or "").isdecimal():
+                plates[int(meta(node, "plater_id"))] = {meta(i, "object_id") for i in node if tag(i) == "model_instance"}
+        for node in config("metadata/slic3r_pe_model.config"):
+            for volume in node:
+                if tag(node) != "object" or tag(volume) != "volume":
+                    continue
+                kind = meta(volume, "volume_type") or ("ParameterModifier" if meta(volume, "modifier") == "1" else "")
+                if kind not in ("", "ModelPart"):
+                    helpers.setdefault(node.get("id"), set()).add(PRUSA_PARTS.get(kind, "parts of an unknown type"))
+    # An object that no plate names counts for each: the slicer goes by where it stands.
+    here = plates.get(plate)
+    placed = set().union(*plates.values())
+    found = set().union(*(kinds for i, kinds in helpers.items() if here is None or i in here or i not in placed))
+    if found:
+        raise RuntimeError(f"This plate has {', '.join(sorted(found))}, which Bambu Studio would print as solid plastic. "
+                           "Slice it on a computer with the program it was made in.")
+
+
 def slice_3mf(data: bytes, plate: int, target: str = "", bed_type: str = "auto", filament_type: str = "", filament_color: str = "", settings=None):
     """Slices one plate (0 = all) and returns (sliced 3mf bytes, summary dict). Raises RuntimeError with Bambu's message."""
     settings = parse_settings(json.dumps(settings)) if settings else {}
     check_zip(data)
+    check_parts(data, plate)
     bare = bare_model(data)
     if bare:
         if not target:

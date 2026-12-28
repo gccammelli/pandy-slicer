@@ -20,6 +20,10 @@ and refuses overrides that conflict with settings assigned to individual objects
 Third-party object settings that cannot be checked also require resetting the advanced settings. The filament's
 maximum flow can limit the requested speed.
 
+Bambu Studio's command line would print some parts of other slicers' projects as solid plastic: OrcaSlicer's seam parts, and
+PrusaSlicer's negative parts, modifiers, support blockers and support enforcers. The add-on refuses a plate that has any.
+Slice it on a computer with the program it was made in.
+
 ## Configuration
 
 | Option | |
