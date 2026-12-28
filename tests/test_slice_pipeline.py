@@ -107,6 +107,7 @@ class SlicePipelineTest(unittest.TestCase):
             ({**prusa(kind("NegativeVolume")), "3D/3dmodel.model": hiding[1]}, 1, "negative parts"),
             ({**bambu(seam), "3D/3dmodel.model": "<model/>", "3D/other.model": hiding[1], "_rels/.rels": rels("/3D/other.model")}, 1, "which model"),
             ({**bambu(seam), "3D/3dmodel.model": hiding[1], "_rels/.rels": rels("/3d/3DModel.model")}, 1, "seam parts"),
+            *(({**bambu(seam), other: hiding[1], "3D/3dmodel.model": "<model/>"}, 1, "which model") for other in ("3d/3DModel.model", "3D\\3dmodel.model")),
             ({"Metadata/model_settings.config": " " * (5 << 20) + "<config/>"}, 1, "too big"),
             ({"Metadata/model_settings.config": "<config>" + "<a>" * 5 + "</a>" * 5 + "</config>"}, 1, "check the model.s parts"),
             *(({place + "model_settings.config": "<config/>"}, 1, "wrong place") for place in ("./Metadata/", "/Metadata/", "")),
@@ -148,6 +149,22 @@ class SlicePipelineTest(unittest.TestCase):
             self.assertLess(tracemalloc.get_traced_memory()[1], 3 * len(model))
         finally:
             tracemalloc.stop()
+
+    def test_a_file_that_lies_about_its_length_is_not_unpacked(self):
+        real = 64 << 20
+        settings = '<config><object id="1"><part id="1" subtype="precise_seam_center"/></object></config>'
+        for name, files in (("Metadata/model_settings.config", {}), ("3D/3dmodel.model", {"Metadata/model_settings.config": settings})):
+            made = io.BytesIO(zip_of(files))
+            with zipfile.ZipFile(made, "a", zipfile.ZIP_DEFLATED) as z:
+                z.writestr(name, b" " * real)
+            data = made.getvalue().replace(real.to_bytes(4, "little"), (100).to_bytes(4, "little"))
+            tracemalloc.start()
+            try:
+                with self.subTest(name=name), self.assertRaisesRegex(zipfile.BadZipFile, "CRC"):
+                    server.check_parts(data, 1)
+                self.assertLess(tracemalloc.get_traced_memory()[1], 4 << 20)
+            finally:
+                tracemalloc.stop()
 
     def test_successful_slice_preserves_pictures_summarises_and_cleans_workspace(self):
         source = zip_of({"Metadata/project_settings.config": "{}", "Metadata/plate_1.png": b"picture"})

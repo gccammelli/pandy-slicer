@@ -671,6 +671,11 @@ def check_parts(data: bytes, plate: int):
     known, lost = {}, {}
     unclear = set()  # helper parts with ids that aren't numbers: it wouldn't find what they belong to
     with zipfile.ZipFile(io.BytesIO(data)) as z:
+        def read(name):
+            # No further than it says it is long: one that lies about it could take up all the memory.
+            with z.open(name) as file:
+                return file.read(z.getinfo(name).file_size + 1)
+
         def config(name):
             files = [n for n in z.namelist() if f"/{n}".replace("\\", "/").lower().endswith(name[name.rindex("/"):])]
             if len(files) > 1:
@@ -681,7 +686,7 @@ def check_parts(data: bytes, plate: int):
             # could take up all the memory or keep this busy for minutes.
             if files and z.getinfo(files[0]).file_size > 4 << 20:
                 raise RuntimeError("Couldn't check the model's parts: the file with their settings is too big")
-            text = z.read(files[0]) if files else b""
+            text = read(files[0]) if files else b""
             if not text.strip():
                 return ET.Element("config")
             parser = ET.XMLPullParser(("start", "end"))
@@ -720,12 +725,13 @@ def check_parts(data: bytes, plate: int):
                     add(lost, node, part_name(kind))
         if known or lost:
             models = sorted((n for n in z.namelist() if n.endswith(".model")), key=lambda n: n != "3D/3dmodel.model")
-            model = z.read(models[0]) if models else b""
+            model = read(models[0]) if models else b""
             for i in split_copies(model, known):
                 lost.setdefault(i, set()).update(known[i])
-            # Bambu Studio goes by this file to find the root model. With several, which no slicer writes, it isn't clear which one it takes.
+            # Bambu Studio goes by this file to find the root model, whatever its case. With several, which no slicer writes, it isn't clear which one it takes.
             links = {r.get("Target", "").lstrip("/").lower() for r in config("_rels/.rels").iter() if r.get("Type", "").endswith("3dmodel")}
-            if links - {name.lower() for name in models[:1]}:
+            names = [n.replace("\\", "/").lower() for n in z.namelist()]
+            if links - {name.lower() for name in models[:1]} or any(names.count(name.lower()) > 1 for name in models[:1]):
                 raise RuntimeError("Couldn't check the model's parts: it isn't clear which model is printed")
             # Only the ids that matter are kept: a file made for it can have millions.
             present, clear = set(), True
