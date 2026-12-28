@@ -104,6 +104,7 @@ class SlicePipelineTest(unittest.TestCase):
                 ("", '<!-- objectid=\' --><item objectid="1"/><item objectid="&#49;"/>'), (f"<!--{own}-->", '<item objectid="1"/>' * 2), (own + own.replace("Bambu", "Other"), '<item objectid="1"/>' * 2))),
             ({**prusa(kind("NegativeVolume")), "3D/3dmodel.model": hiding[1]}, 1, "negative parts"),
             ({**bambu(seam), "3D/3dmodel.model": "<model/>", "3D/other.model": hiding[1], "_rels/.rels": rels("/3D/other.model")}, 1, "which model"),
+            ({**bambu(seam), "3D/3dmodel.model": hiding[1], "_rels/.rels": rels("/3d/3DModel.model")}, 1, "seam parts"),
             ({"Metadata/model_settings.config": " " * (5 << 20) + "<config/>"}, 1, "too big"),
             ({"Metadata/model_settings.config": "<config>" + "<a>" * 5 + "</a>" * 5 + "</config>"}, 1, "check the model.s parts"),
             *(({place + "model_settings.config": "<config/>"}, 1, "wrong place") for place in ("./Metadata/", "/Metadata/", "")),

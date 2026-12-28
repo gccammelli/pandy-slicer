@@ -725,8 +725,8 @@ def check_parts(data: bytes, plate: int):
             for i in split_copies(model) & known.keys():
                 lost.setdefault(i, set()).update(known[i])
             # Bambu Studio goes by this file to find the root model. With several, which no slicer writes, it isn't clear which one it takes.
-            links = {r.get("Target", "").lstrip("/") for r in config("_rels/.rels").iter() if r.get("Type", "").endswith("3dmodel")}
-            if links - set(models[:1]):
+            links = {r.get("Target", "").lstrip("/").lower() for r in config("_rels/.rels").iter() if r.get("Type", "").endswith("3dmodel")}
+            if links - {name.lower() for name in models[:1]}:
                 raise RuntimeError("Couldn't check the model's parts: it isn't clear which model is printed")
             ids = {*ids_in(model, b"id"), *ids_in(model, b"objectid")}
             # In UTF-16, which no slicer writes, none is found here.
