@@ -612,60 +612,81 @@ def result_header(info: dict) -> str:
     return json.dumps({"plates": [], "warnings": found[:1]})
 
 
-# The part types Bambu Studio's command line knows; it prints a part of any other type as solid plastic. "ModelPart" and
-# "0" are older files' solid parts.
-BAMBU_PARTS = {"", "0", "normal_part", "ModelPart", "negative_part", "NegativeVolume", "modifier_part", "ParameterModifier",
-               "support_blocker", "SupportBlocker", "support_enforcer", "SupportEnforcer"}
+# The part types Bambu Studio's command line knows, which are no solid plastic. "ModelPart" and "0" are older files' solid
+# parts. It prints a part of any other type as solid.
+SOLID_PARTS = {"", "0", "normal_part", "ModelPart"}
+BAMBU_PARTS = {"negative_part": "negative parts", "modifier_part": "modifiers", "support_blocker": "support blockers",
+               "support_enforcer": "support enforcers"}
 # PrusaSlicer names its parts in a file of its own, which Bambu Studio's command line doesn't read: all print as solid.
 PRUSA_PARTS = {"NegativeVolume": "negative parts", "ParameterModifier": "modifiers", "SupportBlocker": "support blockers",
                "SupportEnforcer": "support enforcers"}
 
 
+def part_name(kind: str) -> str:
+    return BAMBU_PARTS.get(kind) or PRUSA_PARTS.get(kind) or ("seam parts" if kind.startswith("precise_seam_") else "parts of an unknown type")
+
+
+def leading_int(text) -> int:
+    """The number [text] starts with, as Bambu Studio reads ids; 0 when there is none."""
+    found = re.match(r"\s*([+-]?[0-9]{1,10})", text or "")
+    return int(found.group(1)) if found else 0
+
+
+def split_copies(model: bytes) -> set:
+    """The objects of which Bambu Studio takes every copy but the first for solid throughout: those with several in a file
+    that it (or OrcaSlicer, in its name) didn't write. [model]: the root model document, of which only the ends are looked at."""
+    head = model[:1 << 20].split(b"<resources")[0]
+    if re.search(rb"""<metadata\s[^>]*\bname\s*=\s*["']Application["'][^>]*>BambuStudio-""", head):
+        return set()
+    items = re.findall(rb"""<item\s[^>]*?\bobjectid\s*=\s*["']([^"']*)""", model[max(model.rfind(b"<build"), 0):])
+    ids = [leading_int(i.decode("utf-8", "replace")) for i in items]
+    return {i for i in ids if ids.count(i) > 1}
+
+
 def check_parts(data: bytes, plate: int):
     """Refuses a plate (0 = all) with parts that aren't solid but that Bambu Studio would print as solid plastic."""
-    def tag(node):
-        return node.tag.split("}")[-1]
+    def each(node, *tags):  # wherever they are in the file, as Bambu Studio takes them
+        return [n for n in node.iter() if n.tag.split("}")[-1] in tags]
 
     def meta(node, *keys):
-        found = [m.get("value") for m in node if tag(m) == "metadata" and m.get("key") in keys]
+        found = [m.get("value") or "" for m in each(node, "metadata") if m.get("key") in keys]
         return found[-1] if found else None
 
-    helpers = {}  # object id: what its parts are
-    plates = {}  # plate number: the ids of its objects
+    known, lost = {}, {}  # by object: its parts that Bambu Studio uses for what they are, and those it would print as solid
     with zipfile.ZipFile(io.BytesIO(data)) as z:
-        names = {name.lower(): name for name in z.namelist()}
-
         def config(name):
+            files = [n for n in z.namelist() if n.replace("\\", "/").lower() == name]
+            text = z.read(files[0]) if len(files) == 1 else b""
+            if len(files) > 1:
+                raise RuntimeError("Couldn't check the model's parts: it has two files with their settings")
             try:
-                return list(ET.fromstring(z.read(names[name])))
-            except KeyError:
-                return []
-            except ET.ParseError:
+                return ET.fromstring(text) if text.strip() else ET.Element("config")
+            except (ET.ParseError, ValueError, LookupError):
                 raise RuntimeError("Couldn't check the model's parts") from None
 
-        for node in config("metadata/model_settings.config"):
-            if tag(node) == "object":
-                for part in node:
-                    if tag(part) != "part":
-                        continue
-                    # Older files have the type in the part's metadata, which goes before its attribute.
-                    kind = meta(part, "part_type", "volume_type")
-                    kind = part.get("subtype", "") if kind is None else kind
-                    if kind not in BAMBU_PARTS:
-                        helpers.setdefault(node.get("id"), set()).add("seam parts" if kind.startswith("precise_seam_") else "parts of an unknown type")
-            elif tag(node) == "plate" and (meta(node, "plater_id") or "").isdecimal():
-                plates[int(meta(node, "plater_id"))] = {meta(i, "object_id") for i in node if tag(i) == "model_instance"}
-        for node in config("metadata/slic3r_pe_model.config"):
-            for volume in node:
-                if tag(node) != "object" or tag(volume) != "volume":
-                    continue
+        settings = config("metadata/model_settings.config")
+        for node in each(settings, "object"):
+            for part in each(node, "part", "volume"):
+                kind = meta(part, "part_type", "volume_type")  # older files; goes before the attribute
+                kind = part.get("subtype", "") if kind is None else kind
+                if kind not in SOLID_PARTS:
+                    # One that is given by its triangles isn't found again.
+                    usable = kind in BAMBU_PARTS and leading_int(part.get("lastid")) <= 0
+                    (known if usable else lost).setdefault(leading_int(node.get("id")), set()).add(part_name(kind))
+        for node in each(config("metadata/slic3r_pe_model.config"), "object"):
+            for volume in each(node, "volume"):
                 kind = meta(volume, "volume_type") or ("ParameterModifier" if meta(volume, "modifier") == "1" else "")
-                if kind not in ("", "ModelPart"):
-                    helpers.setdefault(node.get("id"), set()).add(PRUSA_PARTS.get(kind, "parts of an unknown type"))
+                if kind not in SOLID_PARTS:
+                    lost.setdefault(leading_int(node.get("id")), set()).add(part_name(kind))
+        if known:
+            models = sorted((n for n in z.namelist() if n.endswith(".model")), key=lambda n: n != "3D/3dmodel.model")
+            for i in split_copies(z.read(models[0])) & known.keys() if models else ():
+                lost.setdefault(i, set()).update(known[i])
+    plates = {leading_int(meta(p, "plater_id")): {leading_int(meta(i, "object_id")) for i in each(p, "model_instance")} for p in each(settings, "plate")}
     # An object that no plate names counts for each: the slicer goes by where it stands.
     here = plates.get(plate)
     placed = set().union(*plates.values())
-    found = set().union(*(kinds for i, kinds in helpers.items() if here is None or i in here or i not in placed))
+    found = set().union(*(kinds for i, kinds in lost.items() if here is None or i in here or i not in placed))
     if found:
         raise RuntimeError(f"This plate has {', '.join(sorted(found))}, which Bambu Studio would print as solid plastic. "
                            "Slice it on a computer with the program it was made in.")

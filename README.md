@@ -63,7 +63,8 @@ Send `Authorization: Bearer <token>` (not needed through Home Assistant's ingres
 One slice at a time. The slicer always uses Bambu's own printer G-code (start, end, filament change) for the
 project's printer, and refuses sliced files with temperatures beyond any Bambu printer's limits.
 A plate with parts that Bambu Studio's command line would print as solid plastic is refused, naming them: OrcaSlicer's
-seam parts, and PrusaSlicer's negative parts, modifiers, support blockers and support enforcers.
+seam parts, PrusaSlicer's negative parts, modifiers, support blockers and support enforcers, and those of any program for
+an object with several copies in a file that Bambu Studio or OrcaSlicer didn't write.
 Overrides that conflict with object- or layer-specific settings anywhere in the model are refused rather than
 silently ignored. Uncheckable third-party object settings are also refused; filament flow can limit requested speeds.
 

@@ -60,6 +60,10 @@ class SlicePipelineTest(unittest.TestCase):
         def kind(value):
             return f'<metadata type="volume" key="volume_type" value="{value}"/>'
 
+        def copies(application="", count=2):
+            made = f'<metadata name="Application">{application}</metadata>' if application else ""
+            return {"3D/3dmodel.model": f'<model>{made}<resources/><build>{"""<item objectid="1"/>""" * count}<item objectid="2"/></build></model>'}
+
         seam = part("precise_seam_center")
         refused = [
             (bambu(seam), 1, "seam parts"), (bambu(part("precise_seam_center", old=True)), 1, "seam parts"), (bambu(part("new_part")), 1, "unknown type"),
@@ -69,13 +73,22 @@ class SlicePipelineTest(unittest.TestCase):
             (prusa(kind("SupportBlocker")), 1, "support blockers"), (prusa(kind("SupportEnforcer")), 1, "support enforcers"),
             (prusa(kind("New")), 1, "unknown type"), (prusa('<metadata type="volume" key="modifier" value="1"/>'), 1, "modifiers"),
             ({"Metadata/model_settings.config": "<config>"}, 1, "Couldn't check"),
+            ({**bambu(""), **{"metadata/model_settings.config": "<config/>"}}, 1, "two files"),
+            # Odd forms that Bambu Studio still takes, or that it takes for solid.
+            ({"Metadata\\model_settings.config": bambu(seam)["Metadata/model_settings.config"]}, 1, "seam parts"),
+            ({"Metadata/model_settings.config": ('<?xml version="1.0" encoding="UTF-16"?>' + bambu(seam)["Metadata/model_settings.config"]).encode("utf-16")}, 1, "seam parts"),
+            ({"Metadata/model_settings.config": f'<config><more><object id="01">{seam.replace("<part", "<volume")}</object></more>{plate(1, 1)}</config>'}, 1, "seam parts"),
+            (bambu(part("ParameterModifier")), 1, "modifiers"), (bambu('<part id="1" lastid="5" subtype="modifier_part"/>'), 1, "modifiers"),
+            ({**bambu(part("modifier_part")), **copies()}, 1, "modifiers"), ({**bambu(part("negative_part")), **copies("OrcaSlicer-2.5.5")}, 1, "negative parts"),
         ]
         for files, number, reason in refused:
             with self.subTest(files=files, plate=number), patch.object(server.subprocess, "run") as run, self.assertRaisesRegex(RuntimeError, reason):
                 server.slice_3mf(zip_of({"Metadata/project_settings.config": "{}", **files}), number)
             run.assert_not_called()
         known = ("normal_part", "", "negative_part", "modifier_part", "support_blocker", "support_enforcer")
-        for files, number in [(bambu(seam), 2), *((bambu(part(k)), 1) for k in known), (prusa(kind("ModelPart")), 1), (prusa(""), 1), ({}, 1)]:
+        for files, number in [(bambu(seam), 2), *((bambu(part(k)), 1) for k in known), (prusa(kind("ModelPart")), 1), (prusa(""), 1), ({}, 1),
+                              ({**bambu(part("modifier_part")), **copies("BambuStudio-02.09.02.65")}, 1), ({**bambu(part("modifier_part")), **copies(count=1)}, 1),
+                              ({**bambu(part("modifier_part")), **copies()}, 2), ({**bambu(""), **copies()}, 1)]:
             with self.subTest(files=files, plate=number):
                 server.check_parts(zip_of(files), number)
 
