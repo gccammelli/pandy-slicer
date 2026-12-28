@@ -37,6 +37,7 @@ import threading
 import zipfile
 import xml.etree.ElementTree as ET
 import sys
+from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
@@ -626,21 +627,30 @@ def part_name(kind: str) -> str:
     return BAMBU_PARTS.get(kind) or PRUSA_PARTS.get(kind) or ("seam parts" if kind.startswith("precise_seam_") else "parts of an unknown type")
 
 
+def is_number(text) -> bool:
+    return bool(re.match(r"[+-]?[0-9]", text or ""))
+
+
 def leading_int(text) -> int:
     """The number [text] starts with, as Bambu Studio reads ids; 0 when there is none."""
-    found = re.match(r"\s*([+-]?[0-9]{1,10})", text or "")
-    return int(found.group(1)) if found else 0
+    found = re.match(r"[+-]?[0-9]{1,10}", text or "")
+    return int(found.group()) if found else 0
+
+
+def build_ids(model: bytes) -> list:
+    """The ids (as they are written) of the objects that the root model document [model] prints, once for each copy."""
+    # Only the build has this attribute there. A pattern for the whole tag takes minutes on a file with thousands of unfinished ones.
+    return [i.decode("utf-8", "replace") for i in re.findall(rb"""\sobjectid\s*=\s*["']([^"']*)""", model[max(model.rfind(b"<build"), 0):])]
 
 
 def split_copies(model: bytes) -> set:
     """The objects of which Bambu Studio takes every copy but the first for solid throughout: those with several in a file
     that it (or OrcaSlicer, in its name) didn't write. [model]: the root model document, of which only the ends are looked at."""
-    head = model[:1 << 20].split(b"<resources")[0]
-    if re.search(rb"""<metadata\s[^>]*\bname\s*=\s*["']Application["'][^>]*>BambuStudio-""", head):
-        return set()
-    items = re.findall(rb"""<item\s[^>]*?\bobjectid\s*=\s*["']([^"']*)""", model[max(model.rfind(b"<build"), 0):])
-    ids = [leading_int(i.decode("utf-8", "replace")) for i in items]
-    return {i for i in ids if ids.count(i) > 1}
+    for tag in model[:1 << 20].split(b"<resources")[0].split(b"<metadata")[1:]:
+        attributes, _, text = tag.partition(b">")
+        if text.startswith(b"BambuStudio-") and re.search(rb"""\sname\s*=\s*["']Application["']""", attributes):
+            return set()
+    return {i for i, count in Counter(map(leading_int, build_ids(model))).items() if count > 1}
 
 
 def check_parts(data: bytes, plate: int):
@@ -652,17 +662,33 @@ def check_parts(data: bytes, plate: int):
         found = [m.get("value") or "" for m in each(node, "metadata") if m.get("key") in keys]
         return found[-1] if found else None
 
-    known, lost = {}, {}  # by object: its parts that Bambu Studio uses for what they are, and those it would print as solid
+    # By object: its parts that Bambu Studio uses for what they are, and those it would print as solid.
+    known, lost = {}, {}
+    unclear = set()  # helper parts with ids that aren't numbers: it wouldn't find what they belong to
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         def config(name):
-            files = [n for n in z.namelist() if n.replace("\\", "/").lower() == name]
-            text = z.read(files[0]) if len(files) == 1 else b""
+            files = [n for n in z.namelist() if f"/{n}".replace("\\", "/").lower().endswith(name[name.rindex("/"):])]
             if len(files) > 1:
                 raise RuntimeError("Couldn't check the model's parts: it has two files with their settings")
+            if files and files[0].replace("\\", "/").lower() != name:
+                raise RuntimeError("Couldn't check the model's parts: the file with their settings is in the wrong place")
+            text = z.read(files[0]) if files else b""
             try:
-                return ET.fromstring(text) if text.strip() else ET.Element("config")
+                root = ET.fromstring(text) if text.strip() else ET.Element("config")
             except (ET.ParseError, ValueError, LookupError):
                 raise RuntimeError("Couldn't check the model's parts") from None
+            # Slicers write four levels. Without a limit, a small file with thousands could keep this busy for minutes.
+            level = [root]
+            for _ in range(20):
+                level = [child for node in level for child in node]
+            if level:
+                raise RuntimeError("Couldn't check the model's parts")
+            return root
+
+        def add(where, node, name):
+            where.setdefault(leading_int(node.get("id")), set()).add(name)
+            if not is_number(node.get("id")):
+                unclear.add(name)
 
         settings = config("metadata/model_settings.config")
         for node in each(settings, "object"):
@@ -671,22 +697,29 @@ def check_parts(data: bytes, plate: int):
                 kind = part.get("subtype", "") if kind is None else kind
                 if kind not in SOLID_PARTS:
                     # One that is given by its triangles isn't found again.
-                    usable = kind in BAMBU_PARTS and leading_int(part.get("lastid")) <= 0
-                    (known if usable else lost).setdefault(leading_int(node.get("id")), set()).add(part_name(kind))
+                    usable = kind in BAMBU_PARTS and leading_int(part.get("lastid")) <= 0 and is_number(part.get("id"))
+                    add(known if usable else lost, node, part_name(kind))
         for node in each(config("metadata/slic3r_pe_model.config"), "object"):
             for volume in each(node, "volume"):
                 kind = meta(volume, "volume_type") or ("ParameterModifier" if meta(volume, "modifier") == "1" else "")
                 if kind not in SOLID_PARTS:
-                    lost.setdefault(leading_int(node.get("id")), set()).add(part_name(kind))
-        if known:
+                    add(lost, node, part_name(kind))
+        if known or lost:
             models = sorted((n for n in z.namelist() if n.endswith(".model")), key=lambda n: n != "3D/3dmodel.model")
-            for i in split_copies(z.read(models[0])) & known.keys() if models else ():
+            model = z.read(models[0]) if models else b""
+            for i in split_copies(model) & known.keys():
                 lost.setdefault(i, set()).update(known[i])
+            printed = build_ids(model)
+            if not all(map(is_number, printed)):
+                unclear.update(*known.values(), *lost.values())
+            elif printed and models[0] == "3D/3dmodel.model":  # an object that isn't in the file prints nothing
+                ids = set(map(leading_int, printed))
+                lost = {i: names for i, names in lost.items() if i in ids}
     plates = {leading_int(meta(p, "plater_id")): {leading_int(meta(i, "object_id")) for i in each(p, "model_instance")} for p in each(settings, "plate")}
     # An object that no plate names counts for each: the slicer goes by where it stands.
     here = plates.get(plate)
     placed = set().union(*plates.values())
-    found = set().union(*(kinds for i, kinds in lost.items() if here is None or i in here or i not in placed))
+    found = unclear.union(*(kinds for i, kinds in lost.items() if here is None or i in here or i not in placed))
     if found:
         raise RuntimeError(f"This plate has {', '.join(sorted(found))}, which Bambu Studio would print as solid plastic. "
                            "Slice it on a computer with the program it was made in.")

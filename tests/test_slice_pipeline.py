@@ -3,6 +3,7 @@ import io
 import json
 import os
 import subprocess
+import time
 import unittest
 import zipfile
 from unittest.mock import Mock, patch
@@ -80,6 +81,12 @@ class SlicePipelineTest(unittest.TestCase):
             ({"Metadata/model_settings.config": f'<config><more><object id="01">{seam.replace("<part", "<volume")}</object></more>{plate(1, 1)}</config>'}, 1, "seam parts"),
             (bambu(part("ParameterModifier")), 1, "modifiers"), (bambu('<part id="1" lastid="5" subtype="modifier_part"/>'), 1, "modifiers"),
             ({**bambu(part("modifier_part")), **copies()}, 1, "modifiers"), ({**bambu(part("negative_part")), **copies("OrcaSlicer-2.5.5")}, 1, "negative parts"),
+            # Ids that Bambu Studio reads as 0, and settings that it doesn't find.
+            *(({"Metadata/model_settings.config": bambu(part("modifier_part"))["Metadata/model_settings.config"].replace(a, b, 1)}, 1, "modifiers") for a, b in
+              [('<object id="1"', '<object id=" 1"'), ('<object id="1"', "<object"), ('<part id="1"', '<part id=" 1"'), ('<part id="1"', "<part")]),
+            ({**bambu(part("modifier_part")), "3D/3dmodel.model": '<model><build><item objectid=" 1"/></build></model>'}, 1, "modifiers"),
+            *(({place + "model_settings.config": "<config/>"}, 1, "wrong place") for place in ("./Metadata/", "/Metadata/", "")),
+            ({**bambu(seam), "3D/other.model": copies()["3D/3dmodel.model"].replace('"1"', '"3"')}, 1, "seam parts"),  # not surely the one it prints
         ]
         for files, number, reason in refused:
             with self.subTest(files=files, plate=number), patch.object(server.subprocess, "run") as run, self.assertRaisesRegex(RuntimeError, reason):
@@ -88,9 +95,21 @@ class SlicePipelineTest(unittest.TestCase):
         known = ("normal_part", "", "negative_part", "modifier_part", "support_blocker", "support_enforcer")
         for files, number in [(bambu(seam), 2), *((bambu(part(k)), 1) for k in known), (prusa(kind("ModelPart")), 1), (prusa(""), 1), ({}, 1),
                               ({**bambu(part("modifier_part")), **copies("BambuStudio-02.09.02.65")}, 1), ({**bambu(part("modifier_part")), **copies(count=1)}, 1),
-                              ({**bambu(part("modifier_part")), **copies()}, 2), ({**bambu(""), **copies()}, 1)]:
+                              ({**bambu(part("modifier_part")), **copies()}, 2), ({**bambu(""), **copies()}, 1),
+                              # Not in the file, so nothing of it prints.
+                              ({**bambu(seam), **copies(count=0)}, 1), ({**prusa(kind("NegativeVolume")), **copies(count=0)}, 1)]:
             with self.subTest(files=files, plate=number):
                 server.check_parts(zip_of(files), number)
+
+    def test_files_made_to_take_forever_are_soon_checked(self):
+        many = 200_000
+        start = time.monotonic()
+        for tag in (b"<metadata name ", b"<item ", b"<item objectid ", b"<item objectid='1'/> "):
+            self.assertLessEqual(len(server.split_copies(b"<model>" + tag * many)), 1)
+        for first, last in (('<object id="1">', "</object>"), ('<part id="1" subtype="modifier_part">', "</part>")):
+            with self.assertRaisesRegex(RuntimeError, "Couldn't check"):
+                server.check_parts(zip_of({"Metadata/model_settings.config": "<config>" + first * many + last * many + "</config>"}), 1)
+        self.assertLess(time.monotonic() - start, 30)
 
     def test_successful_slice_preserves_pictures_summarises_and_cleans_workspace(self):
         source = zip_of({"Metadata/project_settings.config": "{}", "Metadata/plate_1.png": b"picture"})
