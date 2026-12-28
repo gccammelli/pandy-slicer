@@ -101,7 +101,8 @@ class SlicePipelineTest(unittest.TestCase):
             # Files made to hide that the object is printed, or that there are copies.
             *(({**bambu(seam), "3D/3dmodel.model": model}, 1, "seam parts") for model in hiding),
             *(({**bambu(part("modifier_part")), "3D/3dmodel.model": f'<model>{head}<resources/><build>{items}</build></model>'}, 1, "modifiers") for head, items in (
-                ("", '<!-- objectid=\' --><item objectid="1"/><item objectid="&#49;"/>'), (f"<!--{own}-->", '<item objectid="1"/>' * 2), (own + own.replace("Bambu", "Other"), '<item objectid="1"/>' * 2))),
+                ("", '<!-- objectid=\' --><item objectid="1"/><item objectid="&#49;"/>'), (f"<!--{own}-->", '<item objectid="1"/>' * 2), (own + own.replace("Bambu", "Other"), '<item objectid="1"/>' * 2),
+                (own.replace("name=", "note=' name=\"Application\"' name=").replace('n">', 'n x">'), '<item objectid="1"/>' * 2))),
             ({**prusa(kind("NegativeVolume")), "3D/3dmodel.model": hiding[1]}, 1, "negative parts"),
             ({**bambu(seam), "3D/3dmodel.model": "<model/>", "3D/other.model": hiding[1], "_rels/.rels": rels("/3D/other.model")}, 1, "which model"),
             ({**bambu(seam), "3D/3dmodel.model": hiding[1], "_rels/.rels": rels("/3d/3DModel.model")}, 1, "seam parts"),

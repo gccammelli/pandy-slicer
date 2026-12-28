@@ -651,10 +651,8 @@ def split_copies(model: bytes) -> set:
     """The objects of which Bambu Studio takes every copy but the first for solid throughout: those with several in a file
     that it (or OrcaSlicer, in its name) didn't write. [model]: the root model document."""
     head = model[:1 << 20].split(b"<resources")[0]
-    tags = [tag.partition(b">") for tag in head.split(b"<metadata")[1:]]
-    by = [text for attributes, _, text in tags if re.search(rb"""\sname\s*=\s*["']Application["']""", attributes)]
-    # Neither slicer writes comments there, which could hide what the file really says.
-    if by and all(text.startswith(b"BambuStudio-") for text in by) and b"<!" not in head:
+    # Both slicers write it just so, once, and no comments: anything else there could hide what the file really says.
+    if len(re.findall(rb"""["']Application["']""", head)) == 1 and b'<metadata name="Application">BambuStudio-' in head and b"<!" not in head:
         return set()
     return {i for i, count in Counter(map(leading_int, ids_in(model, b"objectid"))).items() if count > 1}
 
