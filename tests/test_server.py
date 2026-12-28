@@ -134,7 +134,69 @@ class PresetsTest(unittest.TestCase):
         self.assertEqual(["PETG"], petg["filament_type"])
         self.assertEqual(["#FF0000"], petg["filament_colour"])
         self.assertEqual(["TPU"], loaded("TPU")["filament_type"])  # no Bambu one: the generic preset
-        self.assertEqual(["1.26"], loaded("PA-CF; rm -rf /", "red")["filament_density"])  # unknown type, odd text: Bambu PLA Basic
+        with self.assertRaisesRegex(RuntimeError, "no PA-CF rm -rf settings"):  # never another material's instead
+            loaded("PA-CF; rm -rf /", "red")
+
+    X1C = "Bambu Lab X1 Carbon 0.4 nozzle"
+
+    def spool_presets(self):
+        def write(name, **preset):
+            with open(os.path.join(server.BBL, "filament", f"{name}.json"), "w") as f:
+                json.dump({"name": name, **preset}, f)
+        for name, preset_id, kind in (("Generic PETG", "GFG99", "PETG"), ("Bambu PETG HF @BBL X1C", "GFG02", "PETG"),
+                                      ("Bambu Support For PLA @BBL X1C", "GFS02", "PLA"), ("Bambu PLA Basic @BBL X1C", "GFA00", "PLA")):
+            write(f"{name} root", filament_id=preset_id, filament_type=[kind], nozzle_temperature=["255"])
+            write(name, inherits=f"{name} root", instantiation="true", compatible_printers=[self.X1C])
+        write("Generic ABS", filament_id="GFB99", filament_type=["ABS"], instantiation="true", compatible_printers=["Bambu Lab A1 0.4 nozzle"])
+        write("broken", instantiation="true", inherits="broken")
+
+    def test_a_spool_gets_its_own_preset_or_its_materials_and_never_another(self):
+        self.spool_presets()
+        with open(os.path.join(server.BBL, "filament", "unreadable.json"), "w") as f:
+            f.write("{")
+        self.assertEqual("Bambu PETG HF @BBL X1C", server.spool_preset(self.X1C, "PETG", "GFG02")["name"])
+        self.assertEqual("Generic PETG", server.spool_preset(self.X1C, "petg", "P1234567")["name"])  # the user's own filament
+        self.assertEqual("Bambu PLA Basic @BBL X1C", server.spool_preset(self.X1C, "PLA")["name"])
+        self.assertEqual("Bambu Support For PLA @BBL X1C", server.spool_preset(self.X1C, "PLA-S", "GFS02")["name"])
+        self.assertEqual("Generic PETG", server.spool_preset(self.X1C, "PETG", "GFA00")["name"])  # an ID that contradicts the material
+        for kind, preset_id in (("ABS", ""), ("ABS", "GFB99"), ("PLA-S", ""), ("ABS", "GFA00")):  # another printer's, or none
+            with self.assertRaisesRegex(RuntimeError, f"no {kind} settings"):
+                server.spool_preset(self.X1C, kind, preset_id)
+
+    def test_only_the_chosen_filaments_are_replaced(self):
+        self.spool_presets()
+        cfg = {"filament_settings_id": ["Bambu PLA Basic @BBL X1C", "Designer's own"]}
+        petg = {"type": "PETG", "id": "GFG02", "color": "#FF0000"}
+        args, applied = server.replace_filaments(cfg, [], self.X1C, [None, petg])
+        kept, replaced = args[args.index("--load-filaments") + 1].split(";")
+        self.assertEqual("", kept)
+        with open(replaced) as f:
+            preset = json.load(f)
+        self.assertEqual(("pandy filament 2", ["255"], ["PETG"], ["#FF0000"]), tuple(preset[k] for k in ("name", "nozzle_temperature", "filament_type", "filament_colour")))
+        self.assertEqual([None, {**petg, "preset": "Bambu PETG HF @BBL X1C"}], applied)
+        # A project converted for another printer keeps the converted preset of the filament that stays.
+        args, _ = server.replace_filaments(cfg, ["--load-settings", "a;b", "--load-filaments", "one.json;two.json"], self.X1C, [petg, None])
+        self.assertEqual(["--load-settings", "a;b", "--load-filaments"], args[:3])
+        self.assertTrue(args[3].endswith("pandy filament 1.json;two.json"))
+        with self.assertRaisesRegex(RuntimeError, "has 2 filaments, but 1"):
+            server.replace_filaments(cfg, [], self.X1C, [petg])
+
+    def test_the_filaments_parameter_is_checked(self):
+        self.assertEqual([], server.parse_filaments(""))
+        self.assertEqual([], server.parse_filaments("[null, null]"))
+        self.assertEqual([None, {"type": "PETG", "id": "", "color": "#FFAA00"}], server.parse_filaments('[null, {"type": "PETG", "color": "#ffaa00"}]'))
+        for bad in ("{}", "x", "[1]", '[{"id": "GFG99"}]', '[{"type": "../x"}]', '[{"type": "PETG", "color": "red"}]', '[{"type": "PETG", "id": "a/b"}]',
+                    '[{"type": ["PETG"]}]', '[{"type": "PETG", "temp": "1"}]', "[" * 5000, "[" + ",".join(["null"] * 65) + "]", " " * 9000):
+            with self.assertRaises(ValueError, msg=bad[:40]):
+                server.parse_filaments(bad)
+
+    def test_a_slice_that_ignored_the_chosen_filament_is_refused(self):
+        applied = [None, {"type": "PETG", "preset": "Generic PETG"}]
+        server.check_applied_filaments(self.project(filament_settings_id=["x", "pandy filament 2"]), applied)
+        server.check_applied_filaments(b"", [])
+        for used in ({"filament_settings_id": ["x", "Bambu PLA Basic @BBL X1C"]}, {"filament_settings_id": ["pandy filament 2"]}, {}):
+            with self.assertRaisesRegex(RuntimeError, "didn't use"):
+                server.check_applied_filaments(self.project(**used), applied)
 
     def test_the_chosen_build_plate_reaches_the_slicers_settings(self):
         for bed, expected in (("textured_plate", "Textured PEI Plate"), ("auto", None)):

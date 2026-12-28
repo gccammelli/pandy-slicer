@@ -1,12 +1,16 @@
 """Pandy Slicer: slices 3MF projects (MakerWorld print profiles) with Bambu Studio's command line, for Pandy.
 
 GET  /health                   -> {"ok": true, "version": "..."}
-GET  /settings                 -> supported advanced process settings
+GET  /settings                 -> supported advanced process settings; "filaments": true when /slice takes them
 POST /slice?plate=1            body: the .3mf -> the sliced .gcode.3mf (headers X-Pandy-Result: JSON summary, whose
                                "warnings" lists what Bambu Studio warned about the plate, such as floating regions)
      &bed_type=<Bambu bed code> optionally overrides the selected plate's bed metadata before slicing
      &filament_type=PETG       plain models only (an STL): the filament's type, as Bambu's or a generic preset for the printer
      &filament_color=%23RRGGBB plain models only: its colour (the printer's default for the type when absent)
+     &filaments=<JSON list>    projects only: the spools to print with where they differ from the project's filaments, one entry
+                               per project filament, null to keep it: [null,{"type":"PETG","id":"GFG99","color":"#FFFFFF"}].
+                               Those are sliced with Bambu's own preset for that filament and printer, never with the
+                               designer's; "applied_filaments" in the result names the presets used
      &printer=<preset>         re-targets the project to that Bambu printer preset first ("Bambu Lab X1 Carbon 0.4 nozzle"),
                                keeping the designer's changed settings, as Bambu Studio's printer switch does
      X-Pandy-Slicer-Settings   optional JSON object of validated global process overrides
@@ -359,26 +363,146 @@ def complete_project_settings(cfg: dict) -> dict:
     return merged
 
 
-def bare_filament(filament_type: str, color: str, suffix: str) -> str:
-    """The preset file for a plain model's filament: [filament_type] ("PETG") as Bambu Basic, Bambu or Generic filament
-    for the printer (" @BBL X1C"), else Bambu PLA Basic; [color] ("#RRGGBB") replaces its colour. Written next to the
-    others, as Bambu Studio finds presets by name."""
-    folder = os.path.join(BBL, "filament")
-    kind = re.sub(r"[^A-Za-z0-9+\- ]", "", filament_type or "").strip()
-    chosen = f"Bambu PLA Basic @{suffix}"
-    for candidate in ([f"Bambu {kind} Basic @{suffix}", f"Bambu {kind} @{suffix}", f"Generic {kind} @{suffix}"] if kind else []):
-        if preset_path(folder, candidate):
-            chosen = candidate
-            break
-    d = flatten_preset(folder, chosen)
-    d.update({"name": "pandy filament", "from": "User", "setting_id": ""})
+def filament_presets() -> dict:
+    """Bambu Studio's filament presets by name, as they are in its folders (some brands and the P1P have their own)."""
+    presets = {}
+    for path in glob.glob(os.path.join(glob.escape(os.path.join(BBL, "filament")), "**", "*.json"), recursive=True):
+        name = os.path.basename(path)[:-5]
+        if name.startswith("pandy "):
+            continue  # written here for an earlier slice
+        try:
+            with open(path) as f:
+                preset = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(preset, dict):
+            presets[name] = preset
+    return presets
+
+
+def resolved_filament(presets: dict, name: str, depth: int = 0) -> dict:
+    """Filament preset [name] of [presets] as Bambu Studio reads it: the `inherits` chain first, then its `include` templates
+    (the values of printers with two nozzles), then its own keys."""
+    own = presets.get(name)
+    if own is None or depth > 8:
+        return {}
+    merged = resolved_filament(presets, own.get("inherits", ""), depth + 1)
+    for include in own.get("include") or []:
+        merged.update({k: v for k, v in resolved_filament(presets, include, depth + 1).items() if k not in PRESET_META})
+    return {**merged, **{k: v for k, v in own.items() if k not in ("inherits", "include")}}
+
+
+def alike(a: str, b: str) -> bool:
+    """Whether [a] and [b] name one material; a support filament ("PLA-S") counts as its own, which its preset names ("PLA")."""
+    return a.strip().upper().removesuffix("-S") == b.strip().upper().removesuffix("-S")
+
+
+def spool_preset(machine: str, kind: str, filament_id: str = "") -> dict:
+    """The preset for a loaded spool on the printer [machine], its inherited values merged in: the very filament the
+    printer names ([filament_id], "GFG99") unless it is one of another material, else the generic one of its material [kind] ("PETG"), else Bambu's. Raises when
+    there is none: another material's temperatures must never stand in for it."""
+    presets = filament_presets()
+    offered = [resolved_filament(presets, name) for name in sorted(presets)
+               if presets[name].get("instantiation") == "true" and machine in (presets[name].get("compatible_printers") or [])]
+    if filament_id:
+        for preset in offered:
+            if preset.get("filament_id") == filament_id and alike((preset.get("filament_type") or [""])[0], kind):
+                return preset
+    same = [p for p in offered if ((p.get("filament_type") or [""])[0]).upper() == kind.upper() and "support" not in p["name"].lower()]
+    for start in (f"Generic {kind}", f"Bambu {kind} Basic", f"Bambu {kind}"):
+        for preset in same:
+            if preset["name"].split(" @", 1)[0].upper() == start.upper():
+                return preset
+    if same:
+        return next((p for p in same if p["name"].startswith("Generic ")), same[0])
+    raise RuntimeError(f"Bambu Studio has no {kind} settings for the {machine}")
+
+
+def write_filament(preset: dict, color: str, name: str) -> str:
+    """Writes the merged filament [preset] as [name] next to Bambu Studio's own, as it finds presets by name; [color]
+    ("#RRGGBB") replaces its colour. Returns the file's path."""
+    d = {**preset, "name": name, "from": "User", "setting_id": ""}
     if re.fullmatch(r"#[0-9A-Fa-f]{6}", color or ""):
         d["filament_colour"] = [color.upper()]
-    path = os.path.join(folder, "pandy filament.json")
+    path = os.path.join(BBL, "filament", f"{name}.json")
     with open(path, "w") as f:
         json.dump(d, f)
-    print(f"Plain model: filament {chosen} in {d.get('filament_colour')}")
     return path
+
+
+def bare_filament(filament_type: str, color: str, suffix: str, target: str) -> str:
+    """The preset file for a plain model's filament: [filament_type] ("PETG") as Bambu Basic, Bambu or Generic filament
+    for the printer [target] (" @BBL X1C"), Bambu PLA Basic when no type is given; [color] ("#RRGGBB") replaces its colour."""
+    folder = os.path.join(BBL, "filament")
+    kind = re.sub(r"[^A-Za-z0-9+\- ]", "", filament_type or "").strip()
+    candidates = [f"Bambu {kind} Basic @{suffix}", f"Bambu {kind} @{suffix}", f"Generic {kind} @{suffix}"] if kind else [f"Bambu PLA Basic @{suffix}"]
+    chosen = next((name for name in candidates if preset_path(folder, name)), None)
+    preset = flatten_preset(folder, chosen) if chosen or not kind else spool_preset(target, kind)
+    print(f"Plain model: filament {chosen or preset.get('name')}")
+    return write_filament(preset, color, "pandy filament")
+
+
+def parse_filaments(raw: str) -> list:
+    """The `filaments` parameter, checked: per project filament None or {"type", "id", "color"}. Raises ValueError."""
+    if not raw:
+        return []
+    try:
+        entries = json.loads(raw) if len(raw) <= 8192 else None
+    except (ValueError, RecursionError):
+        entries = None
+    if not isinstance(entries, list) or len(entries) > 64:
+        raise ValueError("filaments must be a list with one entry per project filament")
+    checked = []
+    for entry in entries:
+        if entry is None:
+            checked.append(None)
+            continue
+        if not isinstance(entry, dict) or not set(entry) <= {"type", "id", "color"} or not all(isinstance(v, str) for v in entry.values()):
+            raise ValueError("Each of filaments must be null or have a type, an id and a color")
+        kind, filament_id, color = entry.get("type", "").strip(), entry.get("id", "").strip(), entry.get("color", "")
+        if not re.fullmatch(r"[A-Za-z0-9+\- ]{1,40}", kind) or not re.fullmatch(r"[A-Za-z0-9_\-]{0,40}", filament_id) \
+                or not re.fullmatch(r"(#[0-9A-Fa-f]{6})?", color):
+            raise ValueError("A filament has an invalid type, id or color")
+        checked.append({"type": kind, "id": filament_id, "color": color.upper()})
+    return checked if any(checked) else []
+
+
+def replace_filaments(cfg: dict, args: list, machine: str, wanted: list):
+    """[args] with the project's filaments replaced by the [wanted] spools' presets for [machine]; the others stay as they
+    are. Returns (args, applied), where applied lists the presets used."""
+    count = len(cfg.get("filament_settings_id") or [])
+    if len(wanted) != count:
+        raise RuntimeError(f"The project has {count} filaments, but {len(wanted)} were chosen")
+    args = list(args)
+    files = [""] * count  # an empty name keeps the project's own filament
+    if "--load-filaments" in args:
+        at = args.index("--load-filaments")
+        files = args[at + 1].split(";")
+        del args[at:at + 2]
+    applied = []
+    for i, spool in enumerate(wanted):
+        if spool is None:
+            applied.append(None)
+            continue
+        preset = spool_preset(machine, spool["type"], spool["id"])
+        files[i] = write_filament(preset, spool["color"], f"pandy filament {i + 1}")
+        applied.append({**spool, "preset": preset["name"]})
+    print(f"Filaments chosen for this print: {[a and a['preset'] for a in applied]}")
+    return [*args, "--load-filaments", ";".join(files)], applied
+
+
+def check_applied_filaments(sliced: bytes, applied: list):
+    """Raises unless Bambu Studio really sliced with every replaced filament's preset."""
+    if not any(applied):
+        return
+    try:
+        cfg = json.loads(zipfile.ZipFile(io.BytesIO(sliced)).read("Metadata/project_settings.config"))
+        used = cfg.get("filament_settings_id")
+    except (KeyError, ValueError, AttributeError):
+        used = None
+    if not isinstance(used, list) or len(used) != len(applied) \
+            or any(a and used[i] != f"pandy filament {i + 1}" for i, a in enumerate(applied)):
+        raise RuntimeError("Bambu Studio didn't use the chosen filament's settings")
 
 
 def conversion(data: bytes, target: str, filament_type: str = "", filament_color: str = ""):
@@ -421,7 +545,7 @@ def conversion(data: bytes, target: str, filament_type: str = "", filament_color
     if not filaments:
         # A plain model (no project) has no filament, and Bambu Studio crashes without one: it gets the chosen filament
         # type (Bambu's own preset for it, else a generic one, else Bambu PLA Basic) in the chosen colour.
-        files = [bare_filament(filament_type, filament_color, suffix)]
+        files = [bare_filament(filament_type, filament_color, suffix, target)]
     else:
         files = [os.path.join(BBL, "filament", f"{f}.json") for f in filaments]
     if files and all(os.path.exists(f) for f in files):
@@ -602,7 +726,7 @@ def result_header(info: dict) -> str:
     left out first, but one stays: before that goes, the summary is cut to the first plate and the applied settings."""
     found = info.get("warnings") or []
     whole = {k: v for k, v in info.items() if k != "warnings"}
-    short = {"plates": info.get("plates", [])[:1], **{k: v for k, v in whole.items() if k == "applied_settings"}}
+    short = {"plates": info.get("plates", [])[:1], **{k: v for k, v in whole.items() if k in ("applied_settings", "applied_filaments")}}
     for fewest in (min(1, len(found)), 0):
         for kept_info in (whole, short):
             for count in range(len(found), fewest - 1, -1):
@@ -612,7 +736,7 @@ def result_header(info: dict) -> str:
     return json.dumps({"plates": [], "warnings": found[:1]})
 
 
-def slice_3mf(data: bytes, plate: int, target: str = "", bed_type: str = "auto", filament_type: str = "", filament_color: str = "", settings=None):
+def slice_3mf(data: bytes, plate: int, target: str = "", bed_type: str = "auto", filament_type: str = "", filament_color: str = "", settings=None, filaments=None):
     """Slices one plate (0 = all) and returns (sliced 3mf bytes, summary dict). Raises RuntimeError with Bambu's message."""
     settings = parse_settings(json.dumps(settings)) if settings else {}
     check_zip(data)
@@ -634,6 +758,12 @@ def slice_3mf(data: bytes, plate: int, target: str = "", bed_type: str = "auto",
         out = os.path.join(out_dir, "sliced.gcode.3mf")
         # --export-3mf takes a bare name: Bambu Studio puts it in --outputdir.
         extra, converted_from = conversion(healed, target, filament_type, filament_color)
+        applied_filaments = []
+        if filaments:
+            if bare:
+                raise RuntimeError("A plain model has no filaments to replace; send its filament_type instead")
+            cfg = json.loads(zipfile.ZipFile(io.BytesIO(healed)).read("Metadata/project_settings.config"))
+            extra, applied_filaments = replace_filaments(cfg, extra, target or cfg.get("printer_settings_id", ""), filaments)
         overrides = [f"--{key.replace('_', '-')}={value}{'%' if SETTINGS_BY_KEY[key].get('unit') == '%' else ''}" for key, value in settings.items()]
         cmd = [BAMBU, *WARNING_LOG_ARGS, *extra, *overrides, *(["--arrange", "1"] if bare else []), "--slice", str(plate), "--export-3mf", "sliced.gcode.3mf", "--outputdir", out_dir, "--uptodate", src]
         # The log quotes object names from the project, so it can hold anything: a byte that isn't UTF-8 mustn't fail the slice.
@@ -652,10 +782,13 @@ def slice_3mf(data: bytes, plate: int, target: str = "", bed_type: str = "auto",
         sliced = keep_pictures(data, sliced)
         check_safe(sliced)
         check_applied_settings(sliced, settings)
+        check_applied_filaments(sliced, applied_filaments)
         info = summary(sliced, result)
         info["warnings"] = slicer_warnings((p.stdout or "") + "\n" + (p.stderr or ""), result)
         if settings:
             info["applied_settings"] = settings
+        if applied_filaments:
+            info["applied_filaments"] = applied_filaments
         if converted_from:
             info["converted_from"] = converted_from
         return sliced, info
@@ -868,7 +1001,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"ok": True, "version": VERSION})
         elif path == "/settings":
             if self._authorized():
-                self._json(200, {"version": 1, "settings": SETTINGS})
+                self._json(200, {"version": 1, "settings": SETTINGS, "filaments": True})  # filaments: /slice takes them
         else:
             self._json(404, {"error": "Not found"})
 
@@ -900,6 +1033,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "Content-Length and plate must be numbers"})
         try:
             settings = parse_settings(self.headers.get("X-Pandy-Slicer-Settings", ""))
+            filaments = parse_filaments(q.get("filaments", ""))
         except ValueError as e:
             return self._json(400, {"error": str(e)})
         if not 0 < length <= MAX_BYTES:
@@ -913,7 +1047,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": "That isn't a 3MF file"})
             started = time.monotonic()
             args = (data, plate, q.get("printer", ""), q.get("bed_type", "auto"), q.get("filament_type", ""), q.get("filament_color", ""))
-            sliced, info = slice_3mf(*args, settings=settings) if settings else slice_3mf(*args)
+            sliced, info = slice_3mf(*args, **({"settings": settings} if settings else {}), **({"filaments": filaments} if filaments else {}))
             print(f"Sliced {len(data) // 1024} KiB in {time.monotonic() - started:.0f} s")
         except subprocess.TimeoutExpired:
             return self._json(504, {"error": "Slicing took too long"})

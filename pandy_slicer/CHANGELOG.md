@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.7.0
+
+- A project can be printed in another material than its designer chose: with a Pandy version that sends the loaded spools,
+  each filament that differs is sliced with Bambu Studio's own settings for that spool and printer (temperatures, cooling,
+  flow and speed limits). The settings of the designer's filament were always used before.
+- A plain model, or a project, in a material Bambu Studio has no settings for on that printer is refused, naming the material.
+  A plain model was sliced as Bambu PLA Basic before.
+
 ## 1.6.0
 
 - Bambu Studio's warnings about a plate, such as floating regions without supports, are returned with the sliced file.
