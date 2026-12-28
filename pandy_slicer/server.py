@@ -688,16 +688,14 @@ def check_parts(data: bytes, plate: int):
             parser = ET.XMLPullParser(("start", "end"))
             levels, root = 0, None
             try:
-                for at in range(0, len(text), 1 << 16):
-                    parser.feed(text[at:at + (1 << 16)])
+                for at in range(0, len(text) + (1 << 16), 1 << 16):
+                    # The last piece is empty and closes it, which can still bring elements and what is wrong with them.
+                    parser.feed(text[at:at + (1 << 16)]) if at < len(text) else parser.close()
                     for event, node in parser.read_events():
                         root = node if root is None else root
                         levels += 1 if event == "start" else -1
                         if levels > 5:
                             raise ValueError
-                parser.close()
-                for _ in parser.read_events():  # raises what the last piece had wrong
-                    pass
             except (ET.ParseError, ValueError, LookupError):
                 raise RuntimeError("Couldn't check the model's parts") from None
             return root

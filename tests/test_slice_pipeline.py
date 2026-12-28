@@ -105,6 +105,7 @@ class SlicePipelineTest(unittest.TestCase):
             ({**prusa(kind("NegativeVolume")), "3D/3dmodel.model": hiding[1]}, 1, "negative parts"),
             ({**bambu(seam), "3D/3dmodel.model": "<model/>", "3D/other.model": hiding[1], "_rels/.rels": rels("/3D/other.model")}, 1, "which model"),
             ({"Metadata/model_settings.config": " " * (5 << 20) + "<config/>"}, 1, "too big"),
+            ({"Metadata/model_settings.config": "<config>" + "<a>" * 5 + "</a>" * 5 + "</config>"}, 1, "check the model.s parts"),
             *(({place + "model_settings.config": "<config/>"}, 1, "wrong place") for place in ("./Metadata/", "/Metadata/", "")),
             ({**bambu(seam), "3D/other.model": copies()["3D/3dmodel.model"].replace('"1"', '"3"')}, 1, "seam parts"),  # not surely the one it prints
         ]
