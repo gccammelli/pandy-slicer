@@ -40,6 +40,7 @@ import xml.etree.ElementTree as ET
 import sys
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import chain
 from urllib.parse import parse_qs, quote, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -647,14 +648,14 @@ def ids_in(model: bytes, attribute: bytes):
     return (html.unescape((m[1] or m[2] or b"").decode("utf-8", "replace")) for m in found)
 
 
-def split_copies(model: bytes) -> set:
-    """The objects of which Bambu Studio takes every copy but the first for solid throughout: those with several in a file
+def split_copies(model: bytes, objects) -> set:
+    """Those of the [objects] of which Bambu Studio takes every copy but the first for solid throughout: those with several in a file
     that it (or OrcaSlicer, in its name) didn't write. [model]: the root model document."""
     head = model[:1 << 20].split(b"<resources")[0]
     # Both slicers write it just so, once, and no comments: anything else there could hide what the file really says.
     if len(re.findall(rb"""["']Application["']""", head)) == 1 and b'<metadata name="Application">BambuStudio-' in head and b"<!" not in head:
         return set()
-    return {i for i, count in Counter(map(leading_int, ids_in(model, b"objectid"))).items() if count > 1}
+    return {i for i, count in Counter(i for i in map(leading_int, ids_in(model, b"objectid")) if i in objects).items() if count > 1}
 
 
 def check_parts(data: bytes, plate: int):
@@ -720,18 +721,22 @@ def check_parts(data: bytes, plate: int):
         if known or lost:
             models = sorted((n for n in z.namelist() if n.endswith(".model")), key=lambda n: n != "3D/3dmodel.model")
             model = z.read(models[0]) if models else b""
-            for i in split_copies(model) & known.keys():
+            for i in split_copies(model, known):
                 lost.setdefault(i, set()).update(known[i])
             # Bambu Studio goes by this file to find the root model. With several, which no slicer writes, it isn't clear which one it takes.
             links = {r.get("Target", "").lstrip("/").lower() for r in config("_rels/.rels").iter() if r.get("Type", "").endswith("3dmodel")}
             if links - {name.lower() for name in models[:1]}:
                 raise RuntimeError("Couldn't check the model's parts: it isn't clear which model is printed")
-            ids = {*ids_in(model, b"id"), *ids_in(model, b"objectid")}
+            # Only the ids that matter are kept: a file made for it can have millions.
+            present, clear = set(), True
+            for text in chain(ids_in(model, b"id"), ids_in(model, b"objectid")):
+                clear = clear and is_number(text)
+                if leading_int(text) in lost:
+                    present.add(leading_int(text))
             # In UTF-16, which no slicer writes, none is found here.
-            if not all(map(is_number, ids)) or model[:1] in (b"\xfe", b"\xff") or 0 in model[:2]:
+            if not clear or model[:1] in (b"\xfe", b"\xff") or 0 in model[:2]:
                 unclear.update(*known.values(), *lost.values())
             elif links or models[:1] == ["3D/3dmodel.model"]:  # an object that isn't in the file prints nothing
-                present = set(map(leading_int, ids))
                 lost = {i: names for i, names in lost.items() if i in present}
     plates = {leading_int(meta(p, "plater_id")): {leading_int(meta(i, "object_id")) for i in each(p, "model_instance")} for p in each(settings, "plate")}
     # An object that no plate names counts for each: the slicer goes by where it stands.

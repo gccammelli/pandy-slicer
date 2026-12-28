@@ -64,7 +64,8 @@ One slice at a time. The slicer always uses Bambu's own printer G-code (start, e
 project's printer, and refuses sliced files with temperatures beyond any Bambu printer's limits.
 A plate with parts that Bambu Studio's command line would print as solid plastic is refused, naming them: OrcaSlicer's
 seam parts, PrusaSlicer's negative parts, modifiers, support blockers and support enforcers, and those of any program for
-an object with several copies in a file that Bambu Studio or OrcaSlicer didn't write.
+an object with several copies when the file's `Application` entry doesn't start with `BambuStudio-` (Bambu Studio and
+OrcaSlicer both write that).
 Overrides that conflict with object- or layer-specific settings anywhere in the model are refused rather than
 silently ignored. Uncheckable third-party object settings are also refused; filament flow can limit requested speeds.
 

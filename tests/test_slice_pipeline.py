@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import time
+import tracemalloc
 import unittest
 import zipfile
 from unittest.mock import Mock, patch
@@ -129,11 +130,24 @@ class SlicePipelineTest(unittest.TestCase):
         many = 200_000
         start = time.monotonic()
         for tag in (b"<metadata name ", b"<item ", b"<item objectid ", b"<item objectid='1'/> "):
-            self.assertLessEqual(len(server.split_copies(b"<model>" + tag * many)), 1)
+            self.assertLessEqual(len(server.split_copies(b"<model>" + tag * many, {1})), 1)
         for first, last in (('<object id="1">', "</object>"), ('<part id="1" subtype="modifier_part">', "</part>")):
             with self.assertRaisesRegex(RuntimeError, "Couldn't check"):
                 server.check_parts(zip_of({"Metadata/model_settings.config": "<config>" + first * many + last * many + "</config>"}), 1)
         self.assertLess(time.monotonic() - start, 30)
+
+    def test_a_file_with_very_many_ids_is_checked_without_keeping_them(self):
+        model = b"<model>" + b"".join(b'<object id="%d"/><item objectid="%d"/>' % (i, i) for i in range(200_000))
+        settings = '<config><object id="%d"><part id="1" subtype="modifier_part"/><part id="2" subtype="precise_seam_center"/></object></config>'
+        data = [zip_of({"Metadata/model_settings.config": settings % i, "3D/3dmodel.model": model}) for i in (199_999, 200_000)]
+        tracemalloc.start()
+        try:
+            with self.assertRaisesRegex(RuntimeError, "seam parts"):
+                server.check_parts(data[0], 1)
+            server.check_parts(data[1], 1)  # not in the file
+            self.assertLess(tracemalloc.get_traced_memory()[1], 3 * len(model))
+        finally:
+            tracemalloc.stop()
 
     def test_successful_slice_preserves_pictures_summarises_and_cleans_workspace(self):
         source = zip_of({"Metadata/project_settings.config": "{}", "Metadata/plate_1.png": b"picture"})
