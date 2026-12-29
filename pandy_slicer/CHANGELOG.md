@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- The collision check has the same rules as Pandy's again. New refusals: a smooth time-lapse from OrcaSlicer whose layers
+  begin without a Z hop, material laid from a height or place that isn't known, probing and shifted coordinates after the
+  print has begun, and moves written in a way slicers don't.
+- Plates in two filaments for the P3C, H3C and A1 mini are no longer refused by mistake, nor is the P3C's own end code.
+- The check of a large plate takes about 300 MB less memory. Tall plates in two filaments are checked in seconds instead
+  of minutes; very large ordinary ones take up to twice as long, 4.4 instead of 2.2 seconds for 19 MB of G-code.
+- Temperatures count in lower case and after spaces, too, and one that is no plain number is refused.
+- If the check itself fails, the reason says so, and the file is still refused. A result without a sliced plate is refused.
 - A plate with parts that Bambu Studio's command line would print as solid plastic is refused, and the message names them:
   OrcaSlicer's seam parts, PrusaSlicer's negative parts, modifiers, support blockers and support enforcers, and those of
   an object with several copies when the file's `Application` entry doesn't start with `BambuStudio-`.

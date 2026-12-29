@@ -518,8 +518,13 @@ def set_bed_type(data: bytes, plate: int, bed_type: str) -> bytes:
     return out.getvalue()
 
 
-TEMPERATURE = re.compile(r"^(M10[49]|M14[01]|M19[01])\b[^;\n]*?\bS(-?\d+(?:\.\d+)?)", re.M)
-LIMITS = {"M104": MAX_NOZZLE, "M109": MAX_NOZZLE, "M140": MAX_BED, "M190": MAX_BED, "M141": MAX_CHAMBER, "M191": MAX_CHAMBER}
+# Also with spaces or a line number in front, leading zeros and in lower case, which printers read as well. M620.1 and
+# M620.10 flush at T.
+TEMPERATURE = re.compile(r"^[ \t]*(?:N[0-9]+[ \t]*)?M0*((?:10[49]|14[01]|19[01])(?:\.[0-9]+)?|620\.0*10?)(?![0-9])([^;*\n]*)", re.M | re.I)
+# A letter with a plain number or none, as slicers write them.
+WORD = re.compile(r"[A-Za-z]([+-]?[0-9]+(?:\.[0-9]*)?)?")
+LIMITS = {"M104": MAX_NOZZLE, "M109": MAX_NOZZLE, "M140": MAX_BED, "M190": MAX_BED, "M141": MAX_CHAMBER, "M191": MAX_CHAMBER,
+          "M620.1": MAX_NOZZLE, "M620.10": MAX_NOZZLE}
 
 
 def check_safe(sliced: bytes):
@@ -528,18 +533,31 @@ def check_safe(sliced: bytes):
     to the first layer. Also refuses nozzle, bed or chamber temperatures above any Bambu printer's limits, and any move
     that would drive the toolhead into what is already printed (sequence.py: objects printed one after another)."""
     z = zipfile.ZipFile(io.BytesIO(sliced))
+    if not any(re.fullmatch(r"Metadata/plate_\d+\.gcode", n) for n in z.namelist()):
+        raise RuntimeError("Bambu Studio returned a file without a sliced plate, so there is nothing to print")
     for n in z.namelist():
         if re.fullmatch(r"Metadata/plate_\d+\.gcode", n):
             g = z.read(n).decode(errors="replace")
+            if "\r" in g:  # ends a line alone, too
+                g = g.replace("\r\n", "\n").replace("\r", "\n")
             first = g.find("; CHANGE_LAYER")
             head = g[:first if first > 0 else len(g)]
             if not (re.search(r"^G28\b", head, re.M) and re.search(r"^(G29|M1002)\b", head, re.M)):
                 raise RuntimeError("The sliced file lacks the printer's start sequence (homing, bed leveling, purge "
                                    "line), so it isn't safe to print. The profile is missing its printer settings.")
             for m in TEMPERATURE.finditer(g):
-                if float(m.group(2)) > LIMITS[m.group(1)]:
-                    raise RuntimeError(f"The sliced file sets {m.group(1)} S{m.group(2)}, beyond the printer's limit, "
-                                       "so it isn't safe to print.")
+                command = sequence.canonical("M" + m.group(1))
+                limit = LIMITS.get(command) or LIMITS[command.split(".")[0]]  # M109.1 is an M109
+                letters = "Tt" if command.startswith("M620") else "SsRr"  # R is the S that also waits for cooling
+                rest = m.group(2)
+                # "M104S400", "T0S400", "S 400" or "S4e2": who knows what a printer reads. A bare S sets none.
+                if rest and not rest[0].isspace() or not all(map(WORD.fullmatch, rest.split())):
+                    raise RuntimeError(f"The sliced file sets {command} to a temperature Pandy Slicer can't read, so it isn't "
+                                       "safe to print.")
+                for word in rest.split():  # of several a printer may take any
+                    if word[0] in letters and len(word) > 1 and float(word[1:]) > limit:
+                        raise RuntimeError(f"The sliced file sets {command} {word.upper()}, beyond the printer's limit, "
+                                           "so it isn't safe to print.")
             collisions = sequence.problems(g)
             if collisions:
                 raise RuntimeError(f"The sliced file would drive the toolhead into what it has printed, so it isn't safe "
@@ -803,7 +821,14 @@ def slice_3mf(data: bytes, plate: int, target: str = "", bed_type: str = "auto",
         with open(out, "rb") as f:
             sliced = f.read()
         sliced = keep_pictures(data, sliced)
-        check_safe(sliced)
+        try:
+            check_safe(sliced)
+        except RuntimeError:
+            raise
+        except Exception as e:  # noqa: BLE001 - whatever stops the check, an unchecked file isn't handed out
+            print(f"The safety check failed: {type(e).__name__}: {e}")
+            raise RuntimeError("Pandy Slicer couldn't check the sliced file for collisions, so it isn't safe to print "
+                               f"({type(e).__name__})") from e
         check_applied_settings(sliced, settings)
         info = summary(sliced, result)
         info["warnings"] = slicer_warnings((p.stdout or "") + "\n" + (p.stderr or ""), result)

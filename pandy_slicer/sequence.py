@@ -17,7 +17,7 @@ Printing by layer passes trivially; printing by object passes when the objects a
 travelled between high enough. Clearances are the file's own, made no less safe by the table of Bambu printers.
 Standard library only.
 """
-import io
+import bisect
 import math
 import re
 
@@ -44,6 +44,7 @@ LEVEL = 0.05          # material this little above the nozzle tip is the layer i
 SLACK = 3.0           # Bambu Studio's own moves stray this far outside an object's outline (spiral lift, wipes)
 NOZZLE_SLACK = 0.5
 PURGE_HEIGHT = 1.0
+MAX_HOP = 5.0         # the highest Z hop either slicer allows
 MAX_PROBLEMS = 5
 START = "start"
 # The nozzle's taper: (height above the tip, radius there, allowance), up to its full width.
@@ -56,7 +57,53 @@ STAY = {
     "M621", "M622.1", "M624", "M625", "M628", "M629", "M900", "M960", "M971", "M975", "M981", "M991",
     "M993", "M1002", "M1003", "M1004", "M1006", "M1007", "M211",
 }
-TO_BED = {"G28", "G29", "G380"}
+# Commands that drive the nozzle down onto the bed (G38 probes, as G380 does: no slicer writes it).
+TO_BED = {"G28", "G29", "G38", "G38.2", "G38.3", "G38.4", "G38.5", "G380"}
+# The one printer whose maker's end code uses G380 to move away from the finished print. G380 is a move in Z that stops
+# when it meets something; everywhere else it is part of the start sequence, where it also goes down.
+G380_AWAY = "Bambu Lab P3C"
+# That move exactly as Bambu Studio writes it; the group is the height.
+AWAY = re.compile(r"\s*G380 S2 Z([0-9]{1,3}(?:\.[0-9]+)?) F900 P15000\s*")
+# Commands that shift the coordinates of later moves (G29.1 is Bambu's Z trim, set in the start sequence).
+OFFSET = {"G10", "G29.1", "G52", "G53", "M206", "M290"}
+# Commands whose words each need a number: without one, printers may read a 0 or nothing.
+NUMBERED = {"G0", "G1", "G2", "G3", "G92"}
+# For lines without spaces between the words: see look().
+GLUED_NUMBER = re.compile("[Nn][0-9]*")
+GLUED_MODE = re.compile("([GgMm])([0-9]+)")
+G_COMMAND = re.compile("[Gg]([0-9]+)")
+HIDDEN = re.compile("(?<=[0-9.])[GgMm][0-9]")
+SIGNED = re.compile("[GMTN][-+.]")
+ANY_MATERIAL = re.compile("[Ee][-+.0-9]")
+# Not within a name ("temperature-5").
+MATERIAL = re.compile(r"(?<![^\W\d])[XYZIJKRFE]*E[-+.0-9]|(?<=[ 0-9])E(?= |$)", re.IGNORECASE)
+# Commands that change how all later moves are read: the plane of arcs, inches, absolute or relative.
+MODES = {"G17", "G18", "G19", "G20", "G21", "G90", "G91", "M82", "M83"}
+# The M commands coordinates are read from; their words are checked like a G command's.
+M_WITH_AXES = {"M206", "M290", "M620.1"}
+# The printers whose prime tower Bambu Studio scrapes with the side of the nozzle (Walker.scraping).
+SIDE_SCRAPE = {"Bambu Lab P3C", "Bambu Lab H3C"}
+SCRAPE_DEPTH = 1.5    # how far such a scrape dips, and over what distance it rises again, in Bambu Studio's settings
+SCRAPE_LENGTH = 2.0
+ROUNDING = 0.002      # of the coordinates in the file: the same place can be written 0.001 mm apart
+# How far the scrape's way down and up stays from the middle of the tower's lines, and its way out (Walker.beside).
+WAY_UP = 0.1
+WAY_OUT = 1.0
+NEARBY = 10.0         # how far the next line may begin from filament laid on the spot that belongs to it
+HUGE = 1e9            # beyond any place, length or speed a slicer writes
+FAR = 1000.0          # past any plate
+ASTRAY = 1e6          # further than any move goes: from here on numbers are too coarse to cut a line to the plate
+DURING_SCRAPE = {"G1", "M73", "M106", "M204"}  # may fall into a scrape: the acceleration, the progress and a fan
+# The printer that changes filament from the plate's very edge (Walker.follow_change).
+PURGE_AT_EDGE = "Bambu Lab A1 mini"
+# Why the height isn't known, as said where material is laid from it.
+MOVED = ("material is laid from a height Pandy does not know (after homing, a G380, a move that may be a relative one, "
+         "or a line not written as slicers write it).")
+SKIPPABLE = ("the height is named only in a part of the file the printer may skip. If it is skipped, the nozzle prints "
+             "at the wrong height.")
+SMOOTH = ("the height is named only in a part of the file the printer may skip, such as the smooth time-lapse. If it is "
+          "skipped, the nozzle prints too low. Slice again with the traditional time-lapse, or with a Z hop and "
+          "retraction on every layer.")
 
 
 # ---- plane geometry: convex hulls as lists of (x, y), counter-clockwise ----
@@ -144,18 +191,34 @@ def config(gcode: str) -> dict:
     end = len(gcode) if end < 0 else end
     out = {}
     for m in re.finditer(r"^; ([^=\n]+?) = (.*)$", gcode[start:end], re.M):
-        out.setdefault(m.group(1).strip(), m.group(2).strip())
+        out.setdefault(m.group(1).strip(TRIMMED), m.group(2).strip(TRIMMED))
     return out
+
+
+SPACES = " \t\n\x0b\x0c\r\x1c\x1d\x1e\x1f"
+# What the app trims from a comment: every space but U+0085, which it takes for a character.
+TRIMMED = "".join(c for c in map(chr, range(0x3001)) if c.isspace() and c != "\x85")
+# What a command as slicers write it doesn't have: anything but printable ASCII and tabs.
+CHECKSUM = re.compile(r"[0-9]+[ \t]*")  # what follows the "*" of a line number's checksum
+FOREIGN = re.compile(r"[^\t -~]")
+DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
+
+def number_of(text):
+    """The number in text as the app reads one, or None: float() also takes "1_000", "inf" and digits of other scripts."""
+    text = text.strip(SPACES)
+    value = float(text) if DECIMAL.fullmatch(text) else math.inf
+    return value if math.isfinite(value) else None
 
 
 def printer_model(values: dict):
     """printer_model, or for a file sliced from a user preset, the system printer it inherits from."""
-    model = values.get("printer_model", "").strip().strip('"')
+    model = values.get("printer_model", "").strip(TRIMMED).strip('"')
     if model:
         return model
-    machine = values.get("inherits_group", "").split(";")[-1].strip().strip('"')
+    machine = values.get("inherits_group", "").split(";")[-1].strip(TRIMMED).strip('"')
     m = re.match(r"^(.*?) [0-9.]+ nozzle$", machine)
-    return m.group(1) if m and m.group(1) in KNOWN else None
+    return m.group(1) if m and (m.group(1) in KNOWN or m.group(1) in SIDE_SCRAPE) else None
 
 
 def clearance(values: dict):
@@ -164,11 +227,8 @@ def clearance(values: dict):
     base = KNOWN.get(printer_model(values) or "", CAUTIOUS)
 
     def value(key):
-        try:
-            v = float(re.split(r"[,;]", values.get(key, ""))[0])
-            return v if math.isfinite(v) and v > 0 else None
-        except ValueError:
-            return None
+        v = number_of(re.split(r"[,;]", values.get(key, ""))[0])
+        return v if v is not None and math.isfinite(v) and v > 0 else None
     out = []
     for key, b, safer in zip(KEYS, base, SAFER):
         v = value(key)
@@ -179,16 +239,27 @@ def clearance(values: dict):
     return tuple(out)
 
 
+def hop(values: dict):
+    """How far down a block that the printer may skip may move the nozzle without the height being lost: the file's
+    highest Z hop, and nothing if it names none. OrcaSlicer's smooth time-lapse block ends a hop, and the prime tower goes
+    on without naming the height: if the printer skips the block, one short pass is laid that far up."""
+    def numbers(key):
+        out = []
+        for v in values[key].split(",") if key in values else []:
+            n = number_of(v.strip(TRIMMED).strip('"'))
+            out.append(n if n is not None and math.isfinite(n) else None)
+        return out
+    printer = max((n for n in numbers("z_hop") if n is not None), default=0.0)
+    # A filament's own hop replaces the printer's; "nil" is a filament without its own.
+    return max(0.0, min(MAX_HOP, max((printer if n is None else n for n in numbers("filament_z_hop")), default=printer)))
+
+
 def printable_area(values: dict):
     """The plate's bounds; any point that is not two finite numbers makes the area unknown, and the plane the plate."""
     pts = []
     for p in values.get("printable_area", "").split(","):
-        xy = p.strip().split("x")
-        try:
-            x, y = (float(xy[0]), float(xy[1])) if len(xy) == 2 else (math.nan, math.nan)
-        except ValueError:
-            x = y = math.nan
-        if not (math.isfinite(x) and math.isfinite(y)):
+        x, y = map(number_of, xy) if len(xy := p.strip(TRIMMED).split("x")) == 2 else (None, None)
+        if x is None or y is None or not (math.isfinite(x) and math.isfinite(y)):
             return (-1e9, -1e9, 1e9, 1e9)
         pts.append((x, y))
     if len(pts) < 3:
@@ -206,10 +277,12 @@ class Bucket:
         self.max_top = -math.inf
         self.box = [math.inf, -math.inf, math.inf, -math.inf]
         self.dirty = False
-        self.tops, self.suffix = [], []
+        # suffix[i] is the outline of layer i and all above it, right from lowest up: a tall print has a thousand layers
+        # below, which nothing asks for.
+        self.keys, self.tops, self.suffix, self.lowest = [], [], [], 0
 
     def add(self, top, p):
-        key = round(top * 1000)
+        key = round(top * 1000) if math.isfinite(top) else 0
         lst = self.layers.setdefault(key, [])
         lst.append(p)
         if len(lst) > self.compacted.get(key, 0) + 256:
@@ -224,25 +297,25 @@ class Bucket:
     def above(self, z):
         """The outline of everything here whose top is above z."""
         if self.dirty:
-            keys = sorted(self.layers)
-            self.tops = [k / 1000 for k in keys]
-            acc, hulls = [], [None] * len(keys)
-            for i in range(len(keys) - 1, -1, -1):
-                acc = hull(acc + self.layers[keys[i]])
-                hulls[i] = acc
-            self.suffix = hulls
+            if len(self.tops) != len(self.layers):
+                self.keys = sorted(self.layers)
+                self.tops = [k / 1000 for k in self.keys]
+                self.suffix = [[]] * len(self.keys)
+            self.lowest = len(self.keys)
             self.dirty = False
-        lo, hi = 0, len(self.tops)
-        while lo < hi:
-            mid = (lo + hi) // 2
-            if self.tops[mid] > z:
-                hi = mid
-            else:
-                lo = mid + 1
+        lo = bisect.bisect_right(self.tops, z)
+        while self.lowest > lo:
+            above = self.suffix[self.lowest] if self.lowest < len(self.keys) else []
+            self.lowest -= 1
+            self.suffix[self.lowest] = hull(above + self.layers[self.keys[self.lowest]])
         return self.suffix[lo] if lo < len(self.tops) else []
 
 
 def mm(v):
+    if math.isnan(v):
+        return "NaN mm"
+    if math.isinf(v):  # as the app writes it
+        return "9223372036854775807 mm" if v > 0 else "-9223372036854775808 mm"
     v = round(v * 10) / 10
     return f"{int(v)} mm" if v == int(v) else f"{v} mm"
 
@@ -251,13 +324,96 @@ def ordinal(n):
     return f"{n}" + ("th" if n % 100 in (11, 12, 13) else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th"))
 
 
-WORD = re.compile(r"([A-Za-z])(\S*)")
+# A number as slicers write it: "10", "-.4" or "30.", not "3e1" or "1,5".
+NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)")
+# A command as they write it: "G1", "M620.1", "T65535".
+COMMAND = re.compile(r"[GMT][0-9]+(?:\.[0-9]+)?")
+
+
+class Block:
+    """M622 J... M623: a block the printer runs or skips as it decides at print time (the time-lapse's move to the chute,
+    calibrations), with the height and the modes it began with. Moves in it may not happen, so afterwards where the head
+    is is not known: in X and Y if the block moved it there, and in Z at the lower of before and after if it moved in Z.
+    Blocks nest, and each may be run or skipped on its own."""
+    def __init__(self, w):
+        self.z0, self.abs0, self.e_abs0, self.xy0 = w.z, w.absolute, w.e_absolute, w.xy_plane
+        self.xy = self.height = self.e = False
+
+
+class Heights:
+    """How high the plate is laid, square by square of 1 mm: enough to tell that the nozzle stays clear of something, and
+    small however large the print is."""
+    def __init__(self, x0, y0, x1, y1):
+        self.x0, self.y0 = x0, y0
+        self.w, self.h = int(x1 - x0) + 1, int(y1 - y0) + 1
+        self.tops = [-math.inf] * (self.w * self.h)
+        # Whether a line went so far that it can't be told where it crosses the plate; no slicer writes one.
+        self.astray = False
+
+    def add(self, a, b, top):
+        if not all(abs(v) <= ASTRAY for v in (*a, *b)):  # also what is no number
+            self.astray = True
+            return
+        # Only the part on the plate, however far the line goes: from the share start of it to end.
+        start, end = 0.0, 1.0
+        for p, d, size in ((a[0] - self.x0, b[0] - a[0], self.w), (a[1] - self.y0, b[1] - a[1], self.h)):
+            if d == 0:
+                if not 0 <= p <= size:
+                    return
+                continue
+            start, end = max(start, min(-p / d, (size - p) / d)), min(end, max(-p / d, (size - p) / d))
+        if start > end:
+            return
+        n = math.ceil(math.hypot(b[0] - a[0], b[1] - a[1]) * (end - start) * 2)
+        for k in range(n + 1):
+            f = start + (end - start) * k / n if n else start
+            # Rounding can put the ends of the cut a hair past the plate: they count to its last square.
+            i = min(max(math.floor(a[0] + (b[0] - a[0]) * f - self.x0), 0), self.w - 1)
+            j = min(max(math.floor(a[1] + (b[1] - a[1]) * f - self.y0), 0), self.h - 1)
+            if self.tops[j * self.w + i] < top + 0.001:
+                self.tops[j * self.w + i] = top + 0.001
+
+    def clear(self, a, b, z):
+        """Whether the nozzle, moved from a to b with its tip at z, stays as far from everything as its taper asks."""
+        if self.astray or not all(map(math.isfinite, (*a, *b))):
+            return False
+        reach = TAPER[-1][1] + 1
+        rows = range(max(0, math.floor(min(a[1], b[1]) - reach - self.y0)), min(self.h - 1, math.floor(max(a[1], b[1]) + reach - self.y0)) + 1)
+        columns = range(max(0, math.floor(min(a[0], b[0]) - reach - self.x0)), min(self.w - 1, math.floor(max(a[0], b[0]) + reach - self.x0)) + 1)
+        for j in rows:
+            for i in columns:
+                top = self.tops[j * self.w + i]
+                if top > z:
+                    # From the middle of the square to its corner, and what lies between two steps of add.
+                    d = point_segment((self.x0 + i + 0.5, self.y0 + j + 0.5), a, b) - 1.0
+                    if any(top > z + up and d < r - allow for up, r, allow in TAPER):
+                        return False
+        return True
+
+
+class Scrape:
+    """A scrape of the prime tower with the nozzle's side, begun at this place. problem: what its dip is refused for if
+    it doesn't end as one."""
+    def __init__(self, x0, y0, z0):
+        self.x0, self.y0, self.z0 = x0, y0, z0
+        self.dipped, self.low, self.problem = False, z0, None
 
 
 class Walker:
     def __init__(self, values):
         self.c = clearance(values)
         self.area = printable_area(values)
+        self.model = printer_model(values)
+        self.hop = hop(values)
+        self.smooth = values.get("timelapse_type") == "1"
+        self.scrapes = self.model in SIDE_SCRAPE and values.get("prime_tower_side_scrape") == "1"
+        # Without the plate's size, or with an odd one, there is no telling what a scrape comes near.
+        self.scrapes = self.scrapes and 0 <= self.area[2] - self.area[0] < FAR and 0 <= self.area[3] - self.area[1] < FAR
+        # Whether the slicer has said that it lays the prime tower; the lines of it a scrape can reach (from, to, top); all
+        # else without a label; and what was laid on the spot.
+        self.on_tower, self.tower_lines, self.tower_top = False, [], -math.inf
+        self.rest = Heights(*self.area) if self.scrapes else None
+        self.spots = []
         self.buckets, self.order = {}, []
         self.top = -math.inf
         self.out, self.seen = [], set()
@@ -267,11 +423,23 @@ class Walker:
         self.label = ""
         self.printing = self.started = False
         self.xy_plane = True
-        # Inside M622 J... M623: a block the printer runs or skips at print time. Moves in it may not happen.
-        self.depth, self.block_xy, self.block_z, self.pre_z = 0, False, False, 0.0
-        self.pre_modes = (True, True, True)
-        # E changed inside a block the printer may skip: absolute E is unknown until a G92 E outside any block.
-        self.block_e, self.e_known = False, True
+        self.blocks = []
+        # Whether a skippable block changed G90/G91, M82/M83 or the arcs' plane, until a command outside any says it.
+        self.abs_unsure = self.e_unsure = self.plane_unsure = False
+        # Whether the extruder's coordinate is known; until a G92 E outside any block says it, every absolute E counts.
+        self.e_known = True
+        self.away_to = None  # the height in this line, if it is a G380 in the P3C's own form (AWAY)
+        # After homing, a G380 (which may stop early) or a skippable block that moved further than a hop in Z, until a
+        # move names a height: material laid there has no known top.
+        self.height_lost = None
+        # Whether a line in the start sequence that isn't written as slicers write it has left the head no known height, until
+        # a move names one. The printer makers' own start codes lay material before they name the height again after
+        # homing, so that alone is not refused there; after such a line it is, and a height named later doesn't make up for it.
+        self.astray = False
+        # The highest the nozzle can be: z is the lowest. They differ after a G380 and after blocks that may be skipped.
+        self.z_high = math.inf
+        self.scrape = None
+        self.change = None   # a filament change at the plate's right edge: None, "at edge", then "done" (follow_change)
         self.line_no = 0
 
     def bucket(self, label):
@@ -288,60 +456,226 @@ class Walker:
             return "material outside any object (a skirt or prime tower)"
         return f"the {ordinal(self.order.index(label) + 1)} object printed"
 
-    def report(self, kind, label, text):
+    def report(self, kind, label, text, line=None):
         if len(self.out) < MAX_PROBLEMS and (kind, label) not in self.seen:
             self.seen.add((kind, label))
-            self.out.append(f"Line {self.line_no}: {text}")
+            self.out.append(f"Line {line or self.line_no}: {text}")
 
     def counts(self, b):
         return b.label != START or b.max_top > PURGE_HEIGHT
 
     def run(self, gcode):
-        for raw in io.StringIO(gcode, newline="\n"):
-            raw = raw.rstrip("\n")
+        # Line by line from the text itself: a copy of it (io.StringIO) takes four times its size, 400 MB for a large plate.
+        start, n = 0, len(gcode)
+        while start < n and len(self.out) < MAX_PROBLEMS:
+            end = gcode.find("\n", start)
+            end = n if end < 0 else end
             self.line_no += 1
-            if len(self.out) >= MAX_PROBLEMS:
-                break
-            self.line(raw)
+            self.line(gcode[start:end])
+            start = end + 1
+        self.end_scrape()
         return self.out
 
     def line(self, raw):
-        code, _, comment = raw.partition(";")
-        if _:
-            self.comment(comment.strip())
-        code = code.split("*", 1)[0]  # a checksum ends the command
-        parts = code.split()
+        code, semicolon, comment = raw.partition(";")
+        if semicolon:
+            self.comment(comment.strip() if comment.isascii() else comment.strip(TRIMMED))
+        whole = code
+        code, star, checksum = code.partition("*")  # a checksum ends the command
+        plain = code.isascii() and (code.isprintable() or not FOREIGN.search(code))
+        parts = code.split() if plain else [w for w in re.split(f"[{SPACES}]+", code) if w]
+        # Whether what comes before the arguments has a character outside ASCII.
+        foreign = not plain and bool(parts) and bool(FOREIGN.search(code[:code.index(parts[0]) + len(parts[0])]))
         # A line number ("N120 G1 X5*71") goes, with its checksum.
-        if parts and len(parts[0]) > 1 and parts[0][0] in "Nn" and parts[0][1:].isdigit():
+        if parts and len(parts[0]) > 1 and parts[0][0] in "Nn" and parts[0][1:].isdigit() and parts[0].isascii():
             parts = parts[1:]
+            foreign = foreign or not plain and bool(parts) and bool(FOREIGN.search(parts[0]))
         if not parts:
             return
-        cmd = canonical(parts[0].upper())
+        written = parts[0].upper()
+        # "G1Z0" or "G1 X10Z0", without the spaces, or "Z3e1": printers may follow what is read as nothing here. So may
+        # "N5G1", whose line number isn't apart from its command.
+        odd = len(written) > 1 and written[1].isdigit() and (
+            written[0] == "N" or written[0] in "GMT" and not COMMAND.fullmatch(written))
+        cmd = canonical(written)
         args = {}
+        g = cmd[0] == "G"
+        strict, numbered = g or cmd in M_WITH_AXES, cmd in NUMBERED
+        # A control character, or a letter, digit or space outside ASCII, is read one way here and another by a printer: what
+        # follows it may be a command of its own. Only a message for the display may have one.
+        # The same goes for a letter without its number: "M 104 S400". And for "N-5 G1" and "G+1", where some printers read one.
+        # And for what follows a "*" without being a checksum: "M190*S351".
+        strange = foreign or not plain and cmd != "M117" or written in ("G", "M", "T", "N") or SIGNED.match(written) or (
+            star != "" and cmd != "M117" and not CHECKSUM.fullmatch(checksum))
+        if strange:
+            odd = True
+        glued = odd or written[0].isdigit()  # whether a word may hold more than a letter and its number
         for w in parts[1:]:
-            m = WORD.match(w)
-            if not m:
-                continue
-            try:
-                args[m.group(1).upper()] = float(m.group(2).split("*")[0])
-            except ValueError:
-                if not m.group(2):
-                    args[m.group(1).upper()] = math.nan
+            letter, number = w[0].upper(), w[1:]
+            good = NUMBER.fullmatch(number)
+            glued = glued or number != "" and not good
+            if strict and (not "A" <= letter <= "Z" or number and not good) or g and letter in args or numbered and not number:
+                odd = True
+            if not number:
+                if letter.isalpha():
+                    args[letter] = math.nan
+            elif letter.isalpha():
+                value = float(number) if good else number_of(number)
+                if value is not None and abs(value) <= HUGE:
+                    args[letter] = value
+                elif strict:
+                    odd = True
+        lays = False
+        if (glued or odd) and cmd != "M117":
+            lays, hidden = look(" ".join(parts))
+            odd, strange = odd or hidden, strange or hidden
+        # In the start sequence, which is the printer maker's, it isn't refused; but there, too, material is laid nowhere
+        # unknown, and nothing is written with strange characters.
+        if odd and (self.printing or strange or lays):
+            self.report("written", "", f'"{code.strip()[:40]}" is not written as slicers write it, and Pandy does not follow it.')
+        away = AWAY.fullmatch(whole) if cmd == "G380" else None
+        self.away_to = float(away.group(1)) if away else None
         self.command(cmd, args)
+        # Before the print it isn't refused, but it may have moved the head anywhere, down to the bed too.
+        if odd and not self.printing:
+            self.lose()
+            # Also where "G92 Z" has left no number.
+            self.x, self.y = (v if math.isfinite(v) else 0.0 for v in (self.x, self.y))
+            self.e_known, self.z = False, self.z if self.z < 0 else 0.0
+            self.height_lost, self.z_high, self.astray = MOVED, math.inf, True
 
     def comment(self, text):
         if text.startswith("start printing object, unique label id:"):
+            self.end_scrape()
+            if self.scrapes:
+                self.settle()
             self.label = text.split(":", 1)[1].strip()
             self.printing = self.started = True
         elif text in ("CHANGE_LAYER", "LAYER_CHANGE"):
             self.printing = self.started = True
         elif text.startswith("stop printing object"):
             self.label = ""
+        elif text.startswith("FEATURE: "):
+            self.on_tower = text == "FEATURE: Prime tower"
+        elif text == "CP TOOLCHANGE SIDE SCRAPE":
+            self.end_scrape()
+            if self.scrapes and self.printing and not self.label and not self.blocks and self.kx and self.ky and self.kz and self.absolute:
+                self.scrape = Scrape(self.x, self.y, self.z)
+
+    def scraping(self, nx, ny, nz, lays):
+        """Whether a move to (nx, ny, nz) is the dip or the rise of the scrape under way. After a filament change, Bambu
+        Studio wipes the nozzle on the P3C's and H3C's prime tower: straight down beside it by up to 1.5 mm, and back up
+        to the same height within 2 mm, over its edge, laying nothing. The nozzle is meant to touch the tower there, so
+        this is let past the check of the nozzle against the tower (check). The comment and the setting that announce it
+        are only text, so what makes it safe is its form: it stays within 2 mm of a place the nozzle had already reached
+        at a height above all of the tower, it goes down beside the tower and not into it (beside), and it ends at that
+        height. Objects, the toolhead and the rod are checked as ever, and a dip that doesn't rise again is refused
+        after all (end_scrape)."""
+        now = self.scrape
+        far = math.hypot(nx - now.x0, ny - now.y0)
+        # Speed alone, or the place it is at.
+        if not now.dipped and not lays and far <= ROUNDING and abs(nz - now.z0) <= ROUNDING:
+            return False
+        dips = far <= ROUNDING and now.z0 - SCRAPE_DEPTH - ROUNDING <= nz < now.z0
+        if not lays and not now.dipped and dips and self.beside(nx, ny, nz):
+            now.dipped, now.low = True, nz
+            return True
+        rises = far <= SCRAPE_LENGTH + ROUNDING and abs(nz - now.z0) <= ROUNDING
+        if not lays and now.dipped and far > ROUNDING and rises and self.beside(nx, ny, now.low):
+            return True
+        self.end_scrape()
+        return False
+
+    def laid(self, path, top):
+        """Notes what is laid along path up to top without a label, for beside."""
+        if all(p == path[0] for p in path):
+            self.spots.append((path[0], top, self.on_tower))
+            return
+        self.settle(path[0])
+        for a, b in zip(path, path[1:]):
+            self.lay(a, b, top, self.on_tower)
+        # No scrape begins lower than what is laid (check), so what lies further below than it dips is out of reach.
+        if self.on_tower and top > self.tower_top + 0.5:
+            self.tower_top = top
+            self.tower_lines = [q for q in self.tower_lines if q[2] >= top - SCRAPE_DEPTH - 0.5]
+
+    def lay(self, a, b, top, tower):
+        if tower:
+            self.tower_lines.append((a, b, top))
+        else:
+            self.rest.add(a, b, top)
+
+    def settle(self, following=None):
+        """Says what the spots laid belong to. If the next line begins nearby (following), they belong to that: the filament
+        comes forward again before the slicer says what it lays next, and up to 9 mm from there in its files. Otherwise they
+        are what was being laid then."""
+        for p, top, tower in self.spots:
+            if following is not None and math.hypot(p[0] - following[0], p[1] - following[1]) <= NEARBY:
+                tower = self.on_tower
+            self.lay(p, p, top, tower)
+        self.spots.clear()
+
+    def beside(self, x, y, z):
+        """Whether the scrape's way from where it began to (x, y), down to z, is one in front of the prime tower. No line of
+        the tower that is higher than z lies on it, nor on the straight way out past the plate, away from (x, y): the nozzle
+        then comes from outside, also into the gap between two ribs, and not from inside the tower. The middle of a real
+        tower's lines is at least 0.12 mm from the way up and 1.2 mm from the way out. What else has no label, which in a
+        file without labels is all of the print, stays as far from the nozzle as anywhere (Heights.clear). At the dip the
+        direction isn't known yet, and only the place counts."""
+        self.settle()
+        a, b = (self.scrape.x0, self.scrape.y0), (x, y)
+        far = math.hypot(x - a[0], y - a[1])
+        ux, uy = ((a[0] - x) / far, (a[1] - y) / far) if far > ROUNDING else (0.0, 0.0)
+        out = a[0] + ux * FAR, a[1] + uy * FAR
+        for c, d, top in self.tower_lines:
+            if top > z:
+                # Quickly past what lies to one side of both ways.
+                if far > ROUNDING:
+                    s1 = (c[0] - a[0]) * uy - (c[1] - a[1]) * ux
+                    s2 = (d[0] - a[0]) * uy - (d[1] - a[1]) * ux
+                    if s1 > WAY_OUT and s2 > WAY_OUT or s1 < -WAY_OUT and s2 < -WAY_OUT:
+                        continue
+                if segment_segment(a, b, c, d) <= WAY_UP or segment_segment(a, out, c, d) <= WAY_OUT:
+                    return False
+        return self.rest.clear(a, b, z)
+
+    def end_scrape(self):
+        """The scrape is over: a dip that didn't end as one is refused as any other move would have been."""
+        if self.scrape and self.scrape.problem:
+            line, text = self.scrape.problem
+            self.report("nozzle", "", text, line)
+        self.scrape = None
+
+    def follow_change(self, cmd, a):
+        """Follows a filament change of the A1 mini up to its purge, which isn't laid on the plate. The change moves to
+        X 180, exactly the plate's edge, and gives the tool command. The printer then changes the filament with moves of its
+        own, which end at the chute left of the plate, and the file purges there before it names an X again. Taken at the
+        last X named, that purge would be a pile on the plate's edge. While this is "done", what is laid is left out. That is
+        safe because the nozzle isn't at that X any more and only the extruder moves: anything the slicers don't write on the
+        way ends it, above all a move that names X or Z, or one that lays material along Y."""
+        if self.model != PURGE_AT_EDGE:
+            return
+        is_move = cmd in ("G0", "G1")
+        if not self.printing or self.blocks or not self.absolute or self.abs_unsure:
+            self.change = None
+        elif is_move and a.get("X", -math.inf) >= self.area[2]:
+            self.change = "at edge"
+        elif is_tool(cmd):
+            self.change = "done" if self.change == "at edge" else None
+        elif is_move and "X" not in a and "Z" not in a and not ("Y" in a and "E" in a):
+            pass
+        elif cmd in STAY or cmd in ("G92", "M620.10") or cmd == "M620.1" and not axes(a):
+            pass
+        else:
+            self.change = None
 
     def lose(self):
         self.kx = self.ky = self.kz = False
 
     def command(self, cmd, a):
+        self.follow_change(cmd, a)
+        if self.scrape and cmd not in DURING_SCRAPE:
+            self.end_scrape()
         if cmd in ("G0", "G1"):
             self.move(a, 0)
         elif cmd in ("G2", "G3"):
@@ -352,46 +686,37 @@ class Walker:
                     self.report("plane", "", f"{cmd} turns an arc outside the XY plane, which Pandy does not follow.")
                 self.anywhere(cmd)
                 self.lose()
-        elif cmd == "G17":
-            self.xy_plane = True
-        elif cmd in ("G18", "G19"):
-            self.xy_plane = False
+                self.height_lost, self.z_high = MOVED, math.inf
+                if "E" in a:
+                    self.e_known = False
+                    if self.printing:
+                        self.report("plane", "", f"{cmd} lays material along an arc outside the XY plane, which Pandy "
+                                                 "does not follow.")
+        elif cmd in ("G17", "G18", "G19"):
+            self.xy_plane = cmd == "G17"
+            if not self.blocks:
+                self.plane_unsure = False
         elif cmd == "G20":
             self.report("inch", "", "G20 switches to inches; Pandy checks files in millimetres only.")
-        elif cmd == "G90":
-            self.absolute = True
-        elif cmd == "G91":
-            self.absolute = False
-        elif cmd == "M82":
-            self.e_absolute = True
-        elif cmd == "M83":
-            self.e_absolute = False
-        elif cmd == "M622":
-            if self.depth == 0:
-                self.block_xy, self.block_z, self.block_e, self.pre_z = False, False, False, self.z
-                self.pre_modes = (self.absolute, self.e_absolute, self.xy_plane)
-            self.depth += 1
-        elif cmd == "M623":
-            if self.depth > 0:
-                self.depth -= 1
-                if self.depth == 0:
-                    if self.block_e:
-                        self.e_known = False
-                    if (self.absolute, self.e_absolute, self.xy_plane) != self.pre_modes and self.printing and self.top > LEVEL:
-                        self.report("modes", "", "a block the printer may skip changes the coordinate modes, which Pandy "
-                                                 "then does not know.")
-                    if self.block_xy:
-                        self.kx = self.ky = False
-                    if self.block_z:
-                        self.z, self.kz = min(self.z, self.pre_z), False
+        elif cmd in ("G90", "G91"):
+            self.absolute = cmd == "G90"
+            if not self.blocks:
+                self.abs_unsure = False
+        elif cmd in ("M82", "M83"):
+            self.e_absolute = cmd == "M82"
+            if not self.blocks:
+                self.e_unsure = False
+        # G92 says where the head is, without moving it; from the first layer on, what is printed stays where it was in
+        # the old coordinates, which is not followed. A file without markers begins with a start sequence that can't be told
+        # apart: there, once something is printed.
         elif cmd == "G92":
-            if ("X" in a or "Y" in a or "Z" in a) and self.printing and self.top > PURGE_HEIGHT:
-                self.report("g92", "", f"G92 moves the coordinates after {mm(self.top)} of print is on it; Pandy cannot "
-                                       "follow the print there.")
+            block = self.blocks[-1] if self.blocks else None
+            if axes(a) and self.printing and (self.started or any(self.counts(b) for b in self.buckets.values())):
+                self.report("g92", "", "G92 moves the coordinates once the print has begun; Pandy cannot follow the print there.")
             if "E" in a:
                 self.e = a["E"]
-                if self.depth:
-                    self.block_e = True
+                if block:
+                    block.e = True
                 else:
                     self.e_known = True
             if "X" in a:
@@ -400,20 +725,39 @@ class Walker:
                 self.y, self.ky = a["Y"], True
             if "Z" in a:
                 self.z, self.kz = a["Z"], True
+                self.z_high = math.inf if block else a["Z"]
+            if block:
+                block.xy = block.xy or "X" in a or "Y" in a
+                block.height = block.height or "Z" in a
+        # An offset, too, moves the coordinates; without an axis G10 is a retraction and the others change nothing.
+        elif cmd in OFFSET and self.printing and axes(a):
+            self.report("offset", "", f"{cmd} moves the coordinates once the print has begun; Pandy cannot follow the print there.")
+        elif cmd == "M622":
+            self.blocks.append(Block(self))
+        elif cmd == "M623":
+            if self.blocks:
+                self.skipped(self.blocks.pop())
+        # Homing X or Y alone moves the head at its height, as a tool change does; homing Z lowers it to the bed.
         elif cmd == "G28" and ("X" in a or "Y" in a) and "Z" not in a:
             self.anywhere(cmd)
             if "X" in a:
                 self.kx = False
             if "Y" in a:
                 self.ky = False
+        # It may stop anywhere on its way, so the head counts as no higher than before, and as lost.
+        elif cmd == "G380" and self.printing and self.away_from_print():
+            self.lose()
+            self.height_lost, self.z_high = MOVED, self.away_to
         elif cmd in TO_BED:
             # Any print at all (a first layer too); the start sequence's purge lines only where tall.
             if self.printing and any(b.max_top > LEVEL and self.counts(b) for b in self.buckets.values()):
                 self.report("bed", "", f"{cmd} drives the nozzle down to the bed after {mm(self.top)} of print is on it.")
             self.lose()
+            # Reported only where something is printed; also before that, the height it leaves the head at isn't known.
+            self.height_lost, self.z_high = MOVED, math.inf
         # A tool change, the AMS's travel points and the first-layer scan move the head themselves: afterwards it is
         # not known in X and Y until a move names them.
-        elif (cmd.startswith("T") and len(cmd) > 1 and cmd[1:].isdigit()) or cmd == "M976" or (cmd == "M620.1" and ("X" in a or "Y" in a)):
+        elif is_tool(cmd) or cmd == "M976" or (cmd == "M620.1" and ("X" in a or "Y" in a)):
             self.anywhere(cmd)
             self.kx = self.ky = False
         elif cmd == "M620.1":
@@ -424,15 +768,52 @@ class Walker:
             self.anywhere(cmd)
             self.lose()
 
+    def skipped(self, b):
+        """After block b: what is no longer known, as the printer may have skipped it."""
+        if self.blocks:
+            o = self.blocks[-1]
+            o.xy, o.height, o.e = o.xy or b.xy, o.height or b.height, o.e or b.e
+        if b.xy:
+            self.kx = self.ky = False
+        if b.height:
+            # A block that ends higher than it began leaves the nozzle too low if it is skipped: in OrcaSlicer's files for
+            # the P1 and X1 printers, only the smooth time-lapse climbs to a layer that begins without a Z hop.
+            climbs = self.z > b.z0 + LEVEL
+            self.z, self.kz = min(self.z, b.z0), False
+            if climbs or self.z_high - self.z > self.hop + LEVEL:
+                self.height_lost = self.height_lost or (SMOOTH if climbs and self.smooth else SKIPPABLE)
+        self.abs_unsure = self.abs_unsure or self.absolute != b.abs0
+        self.plane_unsure = self.plane_unsure or self.xy_plane != b.xy0
+        if self.e_absolute != b.e_abs0:
+            self.e_unsure = True
+        if b.e or self.e_unsure:
+            self.e_known = False
+        # From the first layer on: a height, extrusion or arc read in the wrong mode goes unnoticed later.
+        if self.abs_unsure or self.e_unsure or self.plane_unsure:
+            self.modes_unsure()
+
+    def modes_unsure(self):
+        if self.printing:
+            self.report("modes", "", "a block the printer may skip changes the coordinate modes, which Pandy then does not know.")
+
+    def away_from_print(self):
+        """Whether a G380 is the P3C's own at the end of a print, which takes the plate further from the nozzle: written as
+        Bambu Studio writes it, in absolute coordinates, to a height above any the nozzle can be at, which is already above
+        all that is printed. Any other (another printer or form, a block that may be skipped) is refused."""
+        to = self.away_to
+        return (to is not None and self.model == G380_AWAY and self.absolute and not self.abs_unsure and not self.blocks
+                and to > self.z and to > self.z_high and to > self.top and self.top <= self.z + LEVEL)
+
     def highest_above(self, z):
         found = [b for b in self.buckets.values() if b.max_top > z + LEVEL and self.counts(b)]
-        # Called only with something printed above z: every deposit recorded counts (low purge lines are not kept).
-        return max(found, key=lambda b: b.max_top)
+        return max(found, key=lambda b: b.max_top, default=None)  # nothing is above a height that is no number
 
     def lost(self, z_low):
         if not self.printing or self.top <= z_low + LEVEL:
             return
         b = self.highest_above(z_low)
+        if not b:
+            return
         self.report("lost", b.label, f"a move from where the head's position is not known reaches Z {mm(z_low)}, "
                                      f"below {self.name(b.label)} ({mm(b.max_top)} tall).")
 
@@ -440,6 +821,8 @@ class Walker:
         if not self.printing or self.top <= self.z + LEVEL:
             return
         b = self.highest_above(self.z)
+        if not b:
+            return
         what = ("The printer's first-layer scan (M976), which moves the head where Pandy cannot follow it,"
                 if cmd == "M976" else f"{cmd} may move the toolhead and")
         self.report("anywhere", b.label, f"{what} starts with the nozzle at Z {mm(self.z)}, below "
@@ -463,27 +846,59 @@ class Walker:
             path = self.radius_arc(nx, ny, a["R"], arc)
         else:
             path = [(self.x, self.y), (nx, ny)]
-        if self.depth:
-            self.block_xy = self.block_xy or nx != self.x or ny != self.y
-            self.block_z = self.block_z or nz != self.z
-            self.block_e = self.block_e or ev is not None
+        # Left unsure by the start sequence, which is the printer maker's: the print's own moves need the modes.
+        if self.abs_unsure or self.e_unsure and ev is not None or self.plane_unsure and arc:
+            self.modes_unsure()
+        if self.blocks:
+            o = self.blocks[-1]
+            o.xy = o.xy or nx != self.x or ny != self.y or not self.kx and "X" in a or not self.ky and "Y" in a
+            o.height = o.height or nz != self.z or not self.kz and "Z" in a
+            o.e = o.e or ev is not None
+        names_z = math.isfinite(a.get("Z", math.nan))
+        if names_z:
+            there = a["Z"] if self.absolute else self.z_high + a["Z"]
+            self.z_high = math.inf if self.abs_unsure else max(self.z_high, there) if self.blocks else there
+            if self.abs_unsure:
+                self.height_lost = MOVED
+        if self.height_lost:
+            if extruding and self.printing:
+                self.report("height", "", self.height_lost)
+            # Not by a move in a block that may be skipped.
+            if self.absolute and not self.abs_unsure and not self.blocks and names_z:
+                self.height_lost = None
+        if self.abs_unsure:
+            self.lose()
+        # Where the move starts, before it names anything.
+        from_x, from_y = self.kx, self.ky
+        if extruding and self.printing and not self.absolute and (not from_x and "X" in a or not from_y and "Y" in a):
+            self.report("place", "", "material is laid at a place Pandy does not know.")
         known = self.kx and self.ky and self.kz
+        scrapes = self.scrape is not None and self.scraping(nx, ny, nz, ev is not None)
         if not known:
+            # Where the head is not known, the move's path is not either: it may cross the plate anywhere, so nothing
+            # printed may be above it, and where it ends is checked once that is known.
             self.lost(min(self.z, nz))
-            if self.absolute:
+            if self.absolute and not self.abs_unsure:
                 self.kx, self.ky, self.kz = self.kx or "X" in a, self.ky or "Y" in a, self.kz or "Z" in a
             if self.kx and self.ky and self.kz:
                 self.check([(nx, ny)], nz)
         else:
-            self.check(path, min(self.z, nz))
-        if extruding:
+            self.check(path, min(self.z, nz), scrapes)
+        if scrapes and nz > self.z:
+            self.scrape = None
+        if extruding and self.change != "done":
             top = max(self.z, nz)
+            if self.scrapes and self.printing and not self.label:
+                self.laid(path, top)
             b = self.bucket(self.label if self.printing else START)
             x0, y0, x1, y1 = self.area
 
             def on_plate(p):
                 return x0 <= p[0] <= x1 and y0 <= p[1] <= y1
-            points = [(nx, ny)] if not known else path if all(map(on_plate, path)) else densify(path)
+            # The path counts also from a height that isn't known; only without a start there is but its end.
+            points = [(nx, ny)] if not (from_x and from_y) else path if all(map(on_plate, path)) else densify(path)
+            if self.astray and any(map(on_plate, points)):
+                self.report("height", "", MOVED)
             # The start sequence's low purge lines are left out altogether: only its tall deposits count.
             if not self.printing and top <= PURGE_HEIGHT:
                 points = []
@@ -491,6 +906,8 @@ class Walker:
                 if on_plate(p):
                     b.add(top, p)
                     self.top = max(self.top, top)
+        if not self.height_lost:
+            self.astray = False
         self.x, self.y, self.z = nx, ny, nz
         if ev is not None:  # relative E moves the coordinate on too, for a later switch to absolute E
             self.e = ev if self.e_absolute else self.e + ev
@@ -507,7 +924,8 @@ class Walker:
             while sweep >= -1e-9:
                 sweep -= 2 * math.pi
         sweep += d * 2 * math.pi * max(0, min(100, turns))
-        steps = max(4, min(2000, math.ceil(abs(sweep) * max(r, 1.0) / 0.5)))
+        steps = abs(sweep) * max(r, 1.0) / 0.5
+        steps = 4 if math.isnan(steps) else max(4, math.ceil(min(2000, steps)))
         pts = [(cx + r * math.cos(a0 + sweep * k / steps), cy + r * math.sin(a0 + sweep * k / steps)) for k in range(steps + 1)]
         pts[0], pts[-1] = (self.x, self.y), (nx, ny)
         return pts
@@ -523,7 +941,8 @@ class Walker:
         cx, cy = self.x + dx / 2 - side * h * dy / dist, self.y + dy / 2 + side * h * dx / dist
         return self.arc_points(nx, ny, cx - self.x, cy - self.y, d, 0)
 
-    def check(self, path, z_low):
+    def check(self, path, z_low, scrapes=False):
+        """scrapes: the move is a part of the prime tower's side scrape, where the nozzle may touch the tower."""
         if not self.printing or self.top <= z_low + LEVEL:
             return
         reach, rod, lid, dist_rod, nozzle_h, _ = self.c
@@ -544,8 +963,13 @@ class Walker:
                     break
                 d = path_distance(path, h)
                 if d < radius - allow:
-                    self.report("nozzle", b.label, f"the nozzle, at Z {mm(z_low)}, comes within {mm(d)} of "
-                                                   f"{self.name(b.label)}, which is {mm(b.max_top)} tall.")
+                    text = (f"the nozzle, at Z {mm(z_low)}, comes within {mm(d)} of {self.name(b.label)}, which is "
+                            f"{mm(b.max_top)} tall.")
+                    tower = self.scrape if scrapes and not b.label else None
+                    if tower and b.max_top <= tower.z0 + LEVEL:
+                        tower.problem = tower.problem or (self.line_no, text)
+                    else:
+                        self.report("nozzle", b.label, text)
                     break
             h = b.above(z_low + nozzle_h)
             if h:
@@ -564,12 +988,41 @@ class Walker:
                                             f"than {self.name(b.label)}, which is {mm(b.max_top)} tall.")
 
 
+def look(code):
+    """Looks at a line that isn't written as slicers write it for what a printer that needs no spaces may read there. Returns
+    whether a G command lays material, and whether a word hides a command.
+
+    "G1 X110Y110Z10E100" lays material, and so may "G1 Z3e1" and "G1 X5SE1": in a move every E with a number counts. In other G
+    commands one within a name doesn't ("G9111 extruderTemp=220 size_e5=1"). A second command within a word ("M400G1",
+    "G1 X5M104 S400") would go unseen, and so would a mode the later moves depend on ("G91X0", "N5G91")."""
+    numbered = GLUED_NUMBER.match(code)
+    if numbered:
+        code = code[numbered.end():]
+    mode = GLUED_MODE.match(code)
+    hidden = bool(HIDDEN.search(code) or mode and mode.group(1).upper() + mode.group(2).lstrip("0") in MODES and (
+        numbered or code[mode.end():mode.end() + 1] not in ("", " ")))
+    g = next((m for m in G_COMMAND.finditer(code) if m.group(1).lstrip("0") != "92"), None)
+    move = next((m for m in G_COMMAND.finditer(code) if m.group(1).lstrip("0") in ("", "1", "2", "3")), None)
+    return bool(g and MATERIAL.search(code, g.end()) or move and ANY_MATERIAL.search(code, move.end())), hidden
+
+
 def canonical(w):
-    """'G01' is 'G1': leading zeros of the number go."""
+    """'G01' is 'G1', 'M620.01' is 'M620.1': leading zeros of the numbers go."""
+    if ".0" in w:
+        whole, _, part = w.partition(".")
+        w = f"{whole}.{part.lstrip('0') or '0'}"
     if len(w) < 3 or w[0] not in "GM" or w[1] != "0":
         return w
     digits = w[1:].lstrip("0")
     return w[0] + ("0" + digits if not digits or digits[0] == "." else digits)
+
+
+def is_tool(cmd):
+    return cmd[0] == "T" and cmd[1:].isdigit()
+
+
+def axes(a):
+    return "X" in a or "Y" in a or "Z" in a
 
 
 def densify(path):
@@ -579,6 +1032,8 @@ def densify(path):
     n = math.hypot(qx - px, qy - py)
     if n <= 5:
         return path
+    if math.isnan(n):  # after "G92 X", which is refused already
+        return [(math.nan, math.nan)]
     k = min(1000, math.ceil(n / 5))
     return [(px + (qx - px) * i / k, py + (qy - py) * i / k) for i in range(k + 1)]
 
@@ -586,6 +1041,8 @@ def densify(path):
 def problems(gcode: str):
     """What is wrong with the plate's G-code (at most five problems; none for a safe file). A file with none of the
     markers that end the start sequence (an object label or a layer change) is checked from its first line instead."""
+    if "\r" in gcode:  # a CR alone ends a line, too, in the settings as well
+        gcode = gcode.replace("\r\n", "\n").replace("\r", "\n")
     values = config(gcode)
     w = Walker(values)
     out = w.run(gcode)
