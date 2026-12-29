@@ -652,8 +652,11 @@ def split_copies(model: bytes, objects) -> set:
     """Those of the [objects] of which Bambu Studio takes every copy but the first for solid throughout: those with several in a file
     that it (or OrcaSlicer, in its name) didn't write. [model]: the root model document."""
     head = model[:1 << 20].split(b"<resources")[0]
-    # Both slicers write it just so, once, and no comments: anything else there could hide what the file really says.
-    if len(re.findall(rb"""["']Application["']""", head)) == 1 and b'<metadata name="Application">BambuStudio-' in head and b"<!" not in head:
+    # Both slicers write it just so, once, and no comments or instructions but the XML declaration: anything else there
+    # could hide what the file really says.
+    rest = head.removeprefix(b"\xef\xbb\xbf")
+    rest = rest[6:] if rest.startswith(b"<?xml ") else rest
+    if len(re.findall(rb"""["']Application["']""", head)) == 1 and b'<metadata name="Application">BambuStudio-' in head and b"<!" not in head and b"<?" not in rest:
         return set()
     return {i for i, count in Counter(i for i in map(leading_int, ids_in(model, b"objectid")) if i in objects).items() if count > 1}
 
@@ -744,9 +747,16 @@ def check_parts(data: bytes, plate: int):
                 unclear.update(*known.values(), *lost.values())
             elif links or models[:1] == ["3D/3dmodel.model"]:  # an object that isn't in the file prints nothing
                 lost = {i: names for i, names in lost.items() if i in present}
-    plates = {leading_int(meta(p, "plater_id")): {leading_int(meta(i, "object_id")) for i in each(p, "model_instance")} for p in each(settings, "plate")}
-    # An object that no plate names counts for each: the slicer goes by where it stands.
-    here = plates.get(plate)
+    plates, readable = {}, True
+    for p in each(settings, "plate"):
+        number, objects = meta(p, "plater_id"), [meta(i, "object_id") for i in each(p, "model_instance")]
+        # Both slicers write plain numbers here. Others (such as with a space, or very long) may not be read as they look.
+        plain = all(re.fullmatch("[0-9]{1,9}", n or "") for n in (number, *objects))
+        readable = readable and plain and leading_int(number) not in plates
+        plates[leading_int(number)] = {leading_int(i) for i in objects}
+    # An object that no plate names counts for each: the slicer goes by where it stands. So does every object when a plate
+    # can't be read for sure.
+    here = plates.get(plate) if readable and plate else None
     placed = set().union(*plates.values())
     found = unclear.union(*(kinds for i, kinds in lost.items() if here is None or i in here or i not in placed))
     if found:

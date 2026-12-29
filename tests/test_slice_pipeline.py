@@ -108,6 +108,11 @@ class SlicePipelineTest(unittest.TestCase):
             ({**bambu(seam), "3D/3dmodel.model": "<model/>", "3D/other.model": hiding[1], "_rels/.rels": rels("/3D/other.model")}, 1, "which model"),
             ({**bambu(seam), "3D/3dmodel.model": hiding[1], "_rels/.rels": rels("/3d/3DModel.model")}, 1, "seam parts"),
             *(({**bambu(seam), other: hiding[1], "3D/3dmodel.model": "<model/>"}, 1, "which model") for other in ("3d/3DModel.model", "3D\\3dmodel.model")),
+            ({**bambu(part("modifier_part")), **copies(f"BambuStudio-02.09.02.65")} | {"3D/3dmodel.model": f'<model><?x {own}?><resources/><build>{"""<item objectid="1"/>""" * 2}</build></model>'}, 1, "modifiers"),
+            # A plate that can't be read for sure: it could hold any object.
+            *((bambu(seam, plates=bad + plate(2, 1)), 1, "seam parts") for bad in (
+                plate(1, " 1"), plate(" 1", 1), plate(1, "4294967297"), plate(1, "0000000000001"), plate(1) .replace("</plate>", "<model_instance/></plate>"), plate(1, 1) + plate(1, 2))),
+            (bambu(seam, plates=plate(0, 2) + plate(1, 2) + plate(2, 1)), 0, "seam parts"),
             ({"Metadata/model_settings.config": " " * (5 << 20) + "<config/>"}, 1, "too big"),
             ({"Metadata/model_settings.config": "<config>" + "<a>" * 5 + "</a>" * 5 + "</config>"}, 1, "check the model.s parts"),
             *(({place + "model_settings.config": "<config/>"}, 1, "wrong place") for place in ("./Metadata/", "/Metadata/", "")),
