@@ -2,6 +2,7 @@
 
 [![Build](https://github.com/gccammelli/pandy-slicer/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/gccammelli/pandy-slicer/actions/workflows/build.yml)
 [![Coverage](https://codecov.io/gh/gccammelli/pandy-slicer/graph/badge.svg)](https://codecov.io/gh/gccammelli/pandy-slicer)
+[![CodeRabbit reviews](https://img.shields.io/coderabbit/prs/github/gccammelli/pandy-slicer?label=CodeRabbit%20reviews)](https://coderabbit.ai)
 [![Latest release](https://img.shields.io/github/v/release/gccammelli/pandy-slicer)](https://github.com/gccammelli/pandy-slicer/releases/latest)
 [![License](https://img.shields.io/github/license/gccammelli/pandy-slicer)](LICENSE)
 [![Open issues](https://img.shields.io/github/issues/gccammelli/pandy-slicer)](https://github.com/gccammelli/pandy-slicer/issues)
