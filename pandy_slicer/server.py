@@ -26,6 +26,7 @@ Standard library only.
 import ftplib
 import glob
 import hmac
+import html
 import io
 import json
 import math
@@ -41,7 +42,9 @@ import threading
 import zipfile
 import xml.etree.ElementTree as ET
 import sys
+from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import chain
 from urllib.parse import parse_qs, quote, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -639,8 +642,13 @@ def set_bed_type(data: bytes, plate: int, bed_type: str) -> bytes:
     return out.getvalue()
 
 
-TEMPERATURE = re.compile(r"^(M10[49]|M14[01]|M19[01])\b[^;\n]*?\bS(-?\d+(?:\.\d+)?)", re.M)
-LIMITS = {"M104": MAX_NOZZLE, "M109": MAX_NOZZLE, "M140": MAX_BED, "M190": MAX_BED, "M141": MAX_CHAMBER, "M191": MAX_CHAMBER}
+# Also with spaces or a line number in front, leading zeros and in lower case, which printers read as well. M620.1 and
+# M620.10 flush at T.
+TEMPERATURE = re.compile(r"^[ \t]*(?:N[0-9]+[ \t]*)?M0*((?:10[49]|14[01]|19[01])(?:\.[0-9]+)?|620\.0*10?)(?![0-9])([^;*\n]*)", re.M | re.I)
+# A letter with a plain number or none, as slicers write them.
+WORD = re.compile(r"[A-Za-z]([+-]?[0-9]+(?:\.[0-9]*)?)?")
+LIMITS = {"M104": MAX_NOZZLE, "M109": MAX_NOZZLE, "M140": MAX_BED, "M190": MAX_BED, "M141": MAX_CHAMBER, "M191": MAX_CHAMBER,
+          "M620.1": MAX_NOZZLE, "M620.10": MAX_NOZZLE}
 
 
 def check_safe(sliced: bytes):
@@ -649,18 +657,31 @@ def check_safe(sliced: bytes):
     to the first layer. Also refuses nozzle, bed or chamber temperatures above any Bambu printer's limits, and any move
     that would drive the toolhead into what is already printed (sequence.py: objects printed one after another)."""
     z = zipfile.ZipFile(io.BytesIO(sliced))
+    if not any(re.fullmatch(r"Metadata/plate_\d+\.gcode", n) for n in z.namelist()):
+        raise RuntimeError("Bambu Studio returned a file without a sliced plate, so there is nothing to print")
     for n in z.namelist():
         if re.fullmatch(r"Metadata/plate_\d+\.gcode", n):
             g = z.read(n).decode(errors="replace")
+            if "\r" in g:  # ends a line alone, too
+                g = g.replace("\r\n", "\n").replace("\r", "\n")
             first = g.find("; CHANGE_LAYER")
             head = g[:first if first > 0 else len(g)]
             if not (re.search(r"^G28\b", head, re.M) and re.search(r"^(G29|M1002)\b", head, re.M)):
                 raise RuntimeError("The sliced file lacks the printer's start sequence (homing, bed leveling, purge "
                                    "line), so it isn't safe to print. The profile is missing its printer settings.")
             for m in TEMPERATURE.finditer(g):
-                if float(m.group(2)) > LIMITS[m.group(1)]:
-                    raise RuntimeError(f"The sliced file sets {m.group(1)} S{m.group(2)}, beyond the printer's limit, "
-                                       "so it isn't safe to print.")
+                command = sequence.canonical("M" + m.group(1))
+                limit = LIMITS.get(command) or LIMITS[command.split(".")[0]]  # M109.1 is an M109
+                letters = "Tt" if command.startswith("M620") else "SsRr"  # R is the S that also waits for cooling
+                rest = m.group(2)
+                # "M104S400", "T0S400", "S 400" or "S4e2": who knows what a printer reads. A bare S sets none.
+                if rest and not rest[0].isspace() or not all(map(WORD.fullmatch, rest.split())):
+                    raise RuntimeError(f"The sliced file sets {command} to a temperature Pandy Slicer can't read, so it isn't "
+                                       "safe to print.")
+                for word in rest.split():  # of several a printer may take any
+                    if word[0] in letters and len(word) > 1 and float(word[1:]) > limit:
+                        raise RuntimeError(f"The sliced file sets {command} {word.upper()}, beyond the printer's limit, "
+                                           "so it isn't safe to print.")
             collisions = sequence.problems(g)
             if collisions:
                 raise RuntimeError(f"The sliced file would drive the toolhead into what it has printed, so it isn't safe "
@@ -736,10 +757,160 @@ def result_header(info: dict) -> str:
     return json.dumps({"plates": [], "warnings": found[:1]})
 
 
+# The part types Bambu Studio's command line knows, which are no solid plastic. "ModelPart" and "0" are older files' solid
+# parts. It prints a part of any other type as solid.
+SOLID_PARTS = {"", "0", "normal_part", "ModelPart"}
+BAMBU_PARTS = {"negative_part": "negative parts", "modifier_part": "modifiers", "support_blocker": "support blockers",
+               "support_enforcer": "support enforcers"}
+# PrusaSlicer names its parts in a file of its own, which Bambu Studio's command line doesn't read: all print as solid.
+PRUSA_PARTS = {"NegativeVolume": "negative parts", "ParameterModifier": "modifiers", "SupportBlocker": "support blockers",
+               "SupportEnforcer": "support enforcers"}
+
+
+def part_name(kind: str) -> str:
+    return BAMBU_PARTS.get(kind) or PRUSA_PARTS.get(kind) or ("seam parts" if kind.startswith("precise_seam_") else "parts of an unknown type")
+
+
+def is_number(text) -> bool:
+    """Whether Bambu Studio reads the id [text] as the number it starts with. Longer ones can be too big for it."""
+    return bool(re.match(r"[+-]?[0-9]{1,9}(?![0-9])", text or "")) and "&" not in text
+
+
+def leading_int(text) -> int:
+    """The number [text] starts with, as Bambu Studio reads ids; 0 when there is none."""
+    found = re.match(r"[+-]?[0-9]{1,10}", text or "")
+    return int(found.group()) if found else 0
+
+
+def ids_in(model: bytes, attribute: bytes):
+    """The ids in every [attribute] of the root model document [model], which isn't taken apart, as it can be very big. So they
+    include those in comments and the like: rather too many than one that is hidden behind them."""
+    # What follows the quote is only looked at, so that a quote in a comment can't take the next one along.
+    found = re.finditer(rb"\s" + attribute + rb"""\s*=\s*(?:"(?=([^"]{0,40}))|'(?=([^']{0,40})))""", model)
+    return (html.unescape((m[1] or m[2] or b"").decode("utf-8", "replace")) for m in found)
+
+
+def split_copies(model: bytes, objects) -> set:
+    """Those of the [objects] of which Bambu Studio takes every copy but the first for solid throughout: those with several in a file
+    that it (or OrcaSlicer, in its name) didn't write. [model]: the root model document."""
+    head = model[:1 << 20].split(b"<resources")[0]
+    # Both slicers write it just so, once, and no comments or instructions but the XML declaration: anything else there
+    # could hide what the file really says.
+    rest = head.removeprefix(b"\xef\xbb\xbf")
+    rest = rest[6:] if rest.startswith(b"<?xml ") else rest
+    if len(re.findall(rb"""["']Application["']""", head)) == 1 and b'<metadata name="Application">BambuStudio-' in head and b"<!" not in head and b"<?" not in rest:
+        return set()
+    return {i for i, count in Counter(i for i in map(leading_int, ids_in(model, b"objectid")) if i in objects).items() if count > 1}
+
+
+def check_parts(data: bytes, plate: int):
+    """Refuses a plate (0 = all) with parts that aren't solid but that Bambu Studio would print as solid plastic."""
+    def each(node, *tags):  # wherever they are in the file, as Bambu Studio takes them
+        return [n for n in node.iter() if n.tag.split("}")[-1] in tags]
+
+    def meta(node, *keys):
+        found = [m.get("value") or "" for m in each(node, "metadata") if m.get("key") in keys]
+        return found[-1] if found else None
+
+    # By object: its parts that Bambu Studio uses for what they are, and those it would print as solid.
+    known, lost = {}, {}
+    unclear = set()  # helper parts with ids that aren't numbers: it wouldn't find what they belong to
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        def read(name):
+            # No further than it says it is long: one that lies about it could take up all the memory.
+            with z.open(name) as file:
+                return file.read(z.getinfo(name).file_size + 1)
+
+        def config(name):
+            files = [n for n in z.namelist() if f"/{n}".replace("\\", "/").lower().endswith(name[name.rindex("/"):])]
+            if len(files) > 1:
+                raise RuntimeError("Couldn't check the model's parts: it has two files with their settings")
+            if files and files[0].replace("\\", "/").lower() != name:
+                raise RuntimeError("Couldn't check the model's parts: the file with their settings is in the wrong place")
+            # The biggest of thousands of real ones had 145 KB, and four levels. Without limits, a small file made for it
+            # could take up all the memory or keep this busy for minutes.
+            if files and z.getinfo(files[0]).file_size > 4 << 20:
+                raise RuntimeError("Couldn't check the model's parts: the file with their settings is too big")
+            text = read(files[0]) if files else b""
+            if not text.strip():
+                return ET.Element("config")
+            parser = ET.XMLPullParser(("start", "end"))
+            levels, root = 0, None
+            try:
+                for at in range(0, len(text) + (1 << 16), 1 << 16):
+                    # The last piece is empty and closes it, which can still bring elements and what is wrong with them.
+                    parser.feed(text[at:at + (1 << 16)]) if at < len(text) else parser.close()
+                    for event, node in parser.read_events():
+                        root = node if root is None else root
+                        levels += 1 if event == "start" else -1
+                        if levels > 5:
+                            raise ValueError
+            except (ET.ParseError, ValueError, LookupError):
+                raise RuntimeError("Couldn't check the model's parts") from None
+            return root
+
+        def add(where, node, name):
+            where.setdefault(leading_int(node.get("id")), set()).add(name)
+            if not is_number(node.get("id")):
+                unclear.add(name)
+
+        settings = config("metadata/model_settings.config")
+        for node in each(settings, "object"):
+            for part in each(node, "part", "volume"):
+                kind = meta(part, "part_type", "volume_type")  # older files; goes before the attribute
+                kind = part.get("subtype", "") if kind is None else kind
+                if kind not in SOLID_PARTS:
+                    # One that is given by its triangles isn't found again.
+                    usable = kind in BAMBU_PARTS and leading_int(part.get("lastid")) <= 0 and is_number(part.get("id"))
+                    add(known if usable else lost, node, part_name(kind))
+        for node in each(config("metadata/slic3r_pe_model.config"), "object"):
+            for volume in each(node, "volume"):
+                kind = meta(volume, "volume_type") or ("ParameterModifier" if meta(volume, "modifier") == "1" else "")
+                if kind not in SOLID_PARTS:
+                    add(lost, node, part_name(kind))
+        if known or lost:
+            models = sorted((n for n in z.namelist() if n.endswith(".model")), key=lambda n: n != "3D/3dmodel.model")
+            model = read(models[0]) if models else b""
+            for i in split_copies(model, known):
+                lost.setdefault(i, set()).update(known[i])
+            # Bambu Studio goes by this file to find the root model, whatever its case. With several, which no slicer writes, it isn't clear which one it takes.
+            links = {r.get("Target", "").lstrip("/").lower() for r in config("_rels/.rels").iter() if r.get("Type", "").endswith("3dmodel")}
+            names = [n.replace("\\", "/").lower() for n in z.namelist()]
+            if links - {name.lower() for name in models[:1]} or any(names.count(name.lower()) > 1 for name in models[:1]):
+                raise RuntimeError("Couldn't check the model's parts: it isn't clear which model is printed")
+            # Only the ids that matter are kept: a file made for it can have millions.
+            present, clear = set(), True
+            for text in chain(ids_in(model, b"id"), ids_in(model, b"objectid")):
+                clear = clear and is_number(text)
+                if leading_int(text) in lost:
+                    present.add(leading_int(text))
+            # In UTF-16, which no slicer writes, none is found here.
+            if not clear or model[:1] in (b"\xfe", b"\xff") or 0 in model[:2]:
+                unclear.update(*known.values(), *lost.values())
+            elif links or models[:1] == ["3D/3dmodel.model"]:  # an object that isn't in the file prints nothing
+                lost = {i: names for i, names in lost.items() if i in present}
+    plates, readable = {}, True
+    for p in each(settings, "plate"):
+        number, objects = meta(p, "plater_id"), [meta(i, "object_id") for i in each(p, "model_instance")]
+        # Both slicers write plain numbers here. Others (such as with a space, or very long) may not be read as they look.
+        plain = all(re.fullmatch("[0-9]{1,9}", n or "") for n in (number, *objects))
+        readable = readable and plain and leading_int(number) not in plates
+        plates[leading_int(number)] = {leading_int(i) for i in objects}
+    # An object that no plate names counts for each: the slicer goes by where it stands. So does every object when a plate
+    # can't be read for sure.
+    here = plates.get(plate) if readable and plate else None
+    placed = set().union(*plates.values())
+    found = unclear.union(*(kinds for i, kinds in lost.items() if here is None or i in here or i not in placed))
+    if found:
+        raise RuntimeError(f"This plate has {', '.join(sorted(found))}, which Bambu Studio would print as solid plastic. "
+                           "Slice it on a computer with the program it was made in.")
+
+
 def slice_3mf(data: bytes, plate: int, target: str = "", bed_type: str = "auto", filament_type: str = "", filament_color: str = "", settings=None, filaments=None):
     """Slices one plate (0 = all) and returns (sliced 3mf bytes, summary dict). Raises RuntimeError with Bambu's message."""
     settings = parse_settings(json.dumps(settings)) if settings else {}
     check_zip(data)
+    check_parts(data, plate)
     bare = bare_model(data)
     if bare:
         if not target:
@@ -780,7 +951,14 @@ def slice_3mf(data: bytes, plate: int, target: str = "", bed_type: str = "auto",
         with open(out, "rb") as f:
             sliced = f.read()
         sliced = keep_pictures(data, sliced)
-        check_safe(sliced)
+        try:
+            check_safe(sliced)
+        except RuntimeError:
+            raise
+        except Exception as e:  # noqa: BLE001 - whatever stops the check, an unchecked file isn't handed out
+            print(f"The safety check failed: {type(e).__name__}: {e}")
+            raise RuntimeError("Pandy Slicer couldn't check the sliced file for collisions, so it isn't safe to print "
+                               f"({type(e).__name__})") from e
         check_applied_settings(sliced, settings)
         check_applied_filaments(sliced, applied_filaments)
         info = summary(sliced, result)

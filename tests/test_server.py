@@ -24,7 +24,7 @@ def zip_of(files: dict) -> bytes:
 
 
 def gcode(start: str) -> str:
-    return start + "; CHANGE_LAYER\nG1 X1 E1\n"
+    return start + "; CHANGE_LAYER\nG1 Z0.2\nG1 X1 E1\n"
 
 
 class SafetyTest(unittest.TestCase):
@@ -32,6 +32,11 @@ class SafetyTest(unittest.TestCase):
         placeholder = zip_of({"Metadata/plate_1.gcode": gcode("G28 ; home all axes\nG1 Z5 F5000\n")})
         with self.assertRaises(RuntimeError):
             server.check_safe(placeholder)
+
+    def test_refuses_a_file_without_a_sliced_plate(self):
+        for files in ({}, {"Metadata/slice_info.config": "<config/>"}, {"Metadata/plate_1.png": "x", "plate_1.gcode": gcode(START)}):
+            with self.subTest(files=list(files)), self.assertRaisesRegex(RuntimeError, "without a sliced plate"):
+                server.check_safe(zip_of(files))
 
     def test_accepts_bambus_start_sequence(self):
         server.check_safe(zip_of({"Metadata/plate_1.gcode": gcode(START)}))
@@ -42,6 +47,48 @@ class SafetyTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             server.check_safe(zip_of({"Metadata/plate_1.gcode": gcode(START) + "M190 S150\n"}))
         server.check_safe(zip_of({"Metadata/plate_1.gcode": gcode(START + "M104 S220\nM140 S55\nM1002 S999\n; M104 S999\n")}))
+
+    def test_temperatures_count_as_printers_read_them(self):
+        for line in ("M0104 S400", "N5 M104 S400", "n5m0104 s400", "M109 R400", "M109 S200 R400", "M620.1 E F300 T400", "M620.10 A1 T360", "M620.01 T400", "M620.010 T400", "M191 R80", "M109.1 S400", "M104 S200 S400", "M104 S400 S200", " M104 S400", "\tm104 s400", "m190 S150", "M109 R1 s351"):
+            with self.subTest(line=line), self.assertRaisesRegex(RuntimeError, "beyond the printer's limit"):
+                server.check_safe(zip_of({"Metadata/plate_1.gcode": gcode(START) + line + "\n"}))
+        for line in ("M104 S4\u06600", "M104 S4e2", "M190 S1,5", "m109 s 400", "M104 S -5", "M104 T0S400", "M104S400", "M104 S200 S4x", "M104 S200 400", "M109.1S200", "M0104 S 400", "N5 M104S400", "N5M104 T0S400", "M620.1 E F300T400", "M140 S0x60", "; a\rM104 S4_00"):
+            with self.subTest(line=line), self.assertRaisesRegex(RuntimeError, "to a temperature Pandy Slicer can't read"):
+                server.check_safe(zip_of({"Metadata/plate_1.gcode": gcode(START) + line + "\n"}))
+        for line in (" m104 s220", "M620.1 E F523 T240", "M620.10 A1 F523 L101.089 H0.4 T350", "M620.11 S1 I0 E-18 T900", "N5 M106 S400", "M109 S200 R210", "M620 S400", "M109.1 S200", "M104 S", "M109 S25 H220 A", "M104 S200 S210", "M104 S50 N0 I1 C L2 G W", "M109 S T1", "M104 S*71", " ; m104 s400", "M1040 S999", "M104 S220.", "M109 S+220.5 T1", "M104 S220*71", "M190 D35", "M104 O-80 A", "M104 S220 ; S400"):
+            with self.subTest(line=line):
+                server.check_safe(zip_of({"Metadata/plate_1.gcode": gcode(START) + line + "\n"}))
+
+    def test_a_check_that_fails_says_so_and_refuses(self):
+        real = (server.subprocess.run, server.conversion, server.sequence.problems)
+        def fake(cmd, **kw):
+            with open(os.path.join(cmd[cmd.index("--outputdir") + 1], "sliced.gcode.3mf"), "wb") as f:
+                f.write(sliced)
+            return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+        def broken(error):
+            def problems(g):
+                raise error
+            return problems
+        server.conversion, server.subprocess.run = lambda data, target, *rest: ([], ""), fake
+        body = zip_of({"Metadata/project_settings.config": "{}"})
+        try:
+            for error in (KeyError("x"), zipfile.BadZipFile("x"), ValueError("x"), RuntimeError("refused"), None):
+                sliced = zip_of({"Metadata/plate_1.gcode": gcode(START)})
+                server.sequence.problems = broken(error) if error else real[2]
+                h = server.Handler.__new__(server.Handler)
+                h.path, h.client_address, h.sent = "/slice?plate=1", (server.INGRESS_PROXY, 1), []
+                h.headers, h.rfile = {"Content-Length": str(len(body))}, io.BytesIO(body)
+                h._json = lambda code, obj: h.sent.append((code, obj))
+                h._send = lambda code, *rest: h.sent.append((code, {}))
+                h.do_POST()
+                with self.subTest(error=error):
+                    self.assertEqual(422 if error else 200, h.sent[0][0])
+                    if isinstance(error, RuntimeError):
+                        self.assertEqual("refused", h.sent[0][1]["error"])
+                    elif error:
+                        self.assertIn(f"couldn't check the sliced file for collisions, so it isn't safe to print ({type(error).__name__})", h.sent[0][1]["error"])
+        finally:
+            server.subprocess.run, server.conversion, server.sequence.problems = real
 
     def test_refuses_a_zip_that_unpacks_too_large(self):
         old, server.MAX_UNZIPPED = server.MAX_UNZIPPED, 10
