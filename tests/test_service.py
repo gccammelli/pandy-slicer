@@ -106,7 +106,7 @@ class HttpTest(unittest.TestCase):
 
     def test_ingress_upload_success_missing_credentials_and_failure(self):
         headers = {"X-Printer-Ip": "192.0.2.1", "X-Printer-Serial": "SN", "X-Printer-Code": "code"}
-        with patch.object(server.Handler, "_ingress", return_value=True), patch.object(server, "slice_3mf", return_value=(b"sliced", {"plates": []})), patch.object(server, "upload", return_value="cache/Cube.gcode.3mf") as upload:
+        with patch.object(server.Handler, "_ingress", return_value=True), patch.object(server, "slice_3mf", return_value=(b"sliced", {"plates": []})) as slicing, patch.object(server, "upload", return_value="cache/Cube.gcode.3mf") as upload:
             self.assertEqual(400, self.request("POST", "/slice?upload=1", b"PKproject")[0])
             upload.assert_not_called()
             status, _, body = self.request("POST", "/slice?upload=1&name=Cube", b"PKproject", headers)
@@ -115,6 +115,15 @@ class HttpTest(unittest.TestCase):
             upload.assert_called_once_with("192.0.2.1", "SN", "code", "Cube.gcode.3mf", b"sliced")
             status, _, body = self.request("POST", "/slice?upload=1&name=Cube&printer=Bambu%20Lab%20X2D%200.4%20nozzle", b"PKproject", headers)
             self.assertEqual((200, "ftp:///cache/Cube.gcode.3mf"), (status, json.loads(body)["path"]))
+            # Without a printer in the request, the sliced file's own printer decides.
+            for model, path in (("P2S", "ftp:///cache/Cube.gcode.3mf"), ("X2D", "ftp:///cache/Cube.gcode.3mf"), ("P1S", "cache/Cube.gcode.3mf")):
+                project = io.BytesIO()
+                with zipfile.ZipFile(project, "w") as z:
+                    z.writestr("Metadata/project_settings.config", json.dumps({"printer_model": f"Bambu Lab {model}"}))
+                slicing.return_value = (project.getvalue(), {"plates": []})
+                status, _, body = self.request("POST", "/slice?upload=1&name=Cube", b"PKproject", headers)
+                self.assertEqual((200, path), (status, json.loads(body)["path"]), model)
+            slicing.return_value = (b"sliced", {"plates": []})
             upload.side_effect = OSError("disconnected")
             status, _, body = self.request("POST", "/slice?upload=1", b"PKproject", headers)
             self.assertEqual(424, status)

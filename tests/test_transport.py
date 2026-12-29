@@ -1,5 +1,10 @@
 """Transport mechanics are exercised with sockets and uploads fully mocked."""
 import io
+import os
+import shutil
+import ssl
+import subprocess
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
@@ -14,6 +19,23 @@ class TransportTest(unittest.TestCase):
         self.assertIn("BBL Device CA N6-V2", [dict(x[0] for x in c["subject"]).get("commonName") for c in cas])
         for c in cas:
             self.assertIn(c["issuer"], roots)
+
+    @unittest.skipUnless(shutil.which("openssl"), "needs openssl")
+    def test_every_shipped_ca_is_signed_by_a_shipped_root(self):
+        """The names above can match without the signature."""
+        cas = [ssl.DER_cert_to_PEM_cert(der) for der in server.printer_context("").get_ca_certs(binary_form=True)]
+        with tempfile.TemporaryDirectory() as folder:
+            roots, one = os.path.join(folder, "roots.pem"), os.path.join(folder, "one.pem")
+            infos = server.printer_context("").get_ca_certs()
+            with open(roots, "w") as f:
+                f.writelines(pem for pem, info in zip(cas, infos) if info["subject"] == info["issuer"])
+            for pem, info in zip(cas, infos):
+                with open(one, "w") as f:
+                    f.write(pem)
+                # Expiry is not the point here; -no-CApath and -no-CAstore keep the system's own roots out.
+                done = subprocess.run(["openssl", "verify", "-no_check_time", "-no-CApath", "-no-CAstore", "-CAfile", roots, one],
+                                      capture_output=True, text=True)
+                self.assertEqual(0, done.returncode, f"{info['subject']}: {done.stdout}{done.stderr}")
 
     def test_implicit_tls_wraps_control_and_resumes_protected_data_session(self):
         context = Mock()

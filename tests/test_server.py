@@ -51,10 +51,29 @@ class SafetyTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             server.check_safe(zip_of({"Metadata/plate_1.gcode": gcode(START + "  M104 S999\n")}))
 
-    def test_the_x2d_gets_an_ftp_address(self):
-        self.assertEqual("ftp:///cache/Cube.gcode.3mf", server.print_path("cache/Cube.gcode.3mf", "Bambu Lab X2D 0.4 nozzle"))
-        for printer in ("", "Bambu Lab P1S 0.4 nozzle", "Bambu Lab H2D 0.4 nozzle"):
+    def test_other_g29_commands_are_no_bed_leveling(self):
+        """G29.1 only shifts the height, G29.2 only switches the mesh."""
+        for command in ("G29.1 Z0.02", "G29.2 S1", "  G29.1 Z0", "G290", "M1002.1"):
+            with self.subTest(command), self.assertRaises(RuntimeError):
+                server.check_safe(zip_of({"Metadata/plate_1.gcode": gcode(f"G28\n{command}\n")}))
+        with self.assertRaises(RuntimeError):
+            server.check_safe(zip_of({"Metadata/plate_1.gcode": gcode("G28.1\nG29\n")}))
+        for command in ("G29", "G29 A1 X10 Y10 I100 J100", "\tG29", "G29;", "M1002 gcode_claim_action : 1"):
+            with self.subTest(command):
+                server.check_safe(zip_of({"Metadata/plate_1.gcode": gcode(f"G28\n{command}\n")}))
+
+    def test_the_x2d_and_the_p2s_get_an_ftp_address(self):
+        for printer in ("Bambu Lab X2D 0.4 nozzle", "Bambu Lab P2S 0.4 nozzle", "Bambu Lab P2S 0.6 nozzle", "Bambu Lab X2D", "Bambu Lab P2S"):
+            self.assertEqual("ftp:///cache/Cube.gcode.3mf", server.print_path("cache/Cube.gcode.3mf", printer))
+        for printer in ("", "Bambu Lab P1S 0.4 nozzle", "Bambu Lab H2D 0.4 nozzle", "Bambu Lab H2S 0.4 nozzle", "Bambu Lab P2SX 0.4 nozzle", "P2S"):
             self.assertEqual("cache/Cube.gcode.3mf", server.print_path("cache/Cube.gcode.3mf", printer))
+
+    def test_the_printer_a_sliced_file_is_for(self):
+        def sliced(config):
+            return zip_of({"Metadata/project_settings.config": config})
+        self.assertEqual("Bambu Lab P2S", server.sliced_for(sliced('{"printer_model": "Bambu Lab P2S"}')))
+        for file in (b"sliced", zip_of({"a": "b"}), sliced("{}"), sliced("[]"), sliced("no json"), sliced(b"\xff\xfe\xfa"), sliced('{"printer_model": ["Bambu Lab P2S"]}')):
+            self.assertEqual("", server.sliced_for(file))
 
     def test_refuses_temperatures_beyond_the_printers_limits(self):
         with self.assertRaises(RuntimeError):
