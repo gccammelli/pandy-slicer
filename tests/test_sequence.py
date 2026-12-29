@@ -396,6 +396,8 @@ class NewestRulesTest(unittest.TestCase):
                 sequence.problems(self.header() + g + "\nG1 X20 E1\n; CHANGE_LAYER\nG1 X30 Y20 Z5 E1\nG1 Z1\nG1 X20\n")  # nor does it crash in the start sequence
         for g in ("M117 Gr\u00f6\u00dfe", "; \u00c4\u2003\u0661", "G1 X40 ; \u00c4", "N5 M117 \u00c4"):
             self.passes(base + g + "\n")
+        # Material laid from a place that is no number.
+        self.assertTrue(all("G92" in p for p in sequence.problems(base + "G92 X\nG1 Y40 E1\nG1 X400 E1\n")[:2]))
         # Homing and tool changes at a height that is no number.
         for g in ("T1", "G28 X\nG1 X5"):
             self.refused(base + "G92 Z\n" + g + "\n", "is not written as slicers write it")
@@ -443,6 +445,30 @@ class NewestRulesTest(unittest.TestCase):
                 silent(f"{start}{odd}\n{g}{then}")
         silent(start + "G28\nG1 X20 Y20\nG1 X30 E1\n" + then)
         self.passes(start + "G9111 bedTemp=60 extruderTemp=220\n; CHANGE_LAYER\nG1 X30 Y20 Z0.2\nG1 X40 E1\n")  # another maker's own command
+
+    # Lines a printer that needs no spaces reads as material, or as a command of their own; and ones that hold neither.
+    LAYS_GLUED = (
+        "G1 X110Y110Z10E100", "G1X110Y110Z10E100", "G1 X110 Y110E100", "G2 X110Y110I5J5E100", "g1x110y110z10e100", "G1 X110Y110E.5", "G1 X110Y110E-1", "G1X110Y110E+1",
+        "G1 X110E", "G1X110 E", "G1 XE5", "G1 XYE5", "G1 X110,E5", "G1 F600X110Y110E5", "G1 Z3e1", "N5G1 X110 Y110 Z10 E100", "N5G1X110Y110E100", "N5 G1X110Y110E100",
+        "G01X110E5", "G3X110Y110I5J5E1", "G92E0G1X110E5", "G92 E0G1 X110E5")
+    HIDES_A_COMMAND = (
+        "M400G1 X110 Y110 Z10 E100", "M400G1Z0", "T0G1Z0", "1G1 Z0", "G1 X5G1Z0", "M106 S5G1Z0", "G4 P5M104S400", "G28M104S400", "M400M104 S400", "T0M104 S400", "M106 S5M109 S400",
+        "M73 P1.M190S150", "G91X0", "g91x0", "N5G91", "N5M82", "M83E0", "G18F100", "G20X1", "G091X0", "G90G91")
+    HIDES_NOTHING = (
+        "G1Z5", "G1 X10Y10", "G92E0", "G92X5E0", "N5G92E0", "G28Z", "G9111 bedTemp=60 extruderTemp=220", "G9111 size_e5=1", "G9111 temperature-5",
+        "M1002 judge_flag g29_before_print_flag", "M1006 A0 B10 L100 M60 N60", "M106 P2S255", "M620 S0A", "M117 G1X5E5", "M117 M104S400")
+
+    def test_what_is_written_without_spaces_is_refused_in_the_start_sequence_too(self):
+        start = self.header() + "G90\nM83\nG1 X20 Y20 Z20\n"
+        # The print goes on past the pile that such a line may have left.
+        then = "\nG1 X20 Y20 Z20\n; CHANGE_LAYER\nG1 X100 Y110 Z0.2\nG1 X120 E1\n"
+        for g in (*self.LAYS_GLUED, *self.HIDES_A_COMMAND):
+            with self.subTest(g=g):
+                self.refused(start + g + then, "is not written as slicers write it")
+                self.refused(self.finished() + g + "\n", "is not written as slicers write it")
+        for g in self.HIDES_NOTHING:
+            with self.subTest(g=g):
+                self.passes(start + g + then)
 
     def test_numbers_beyond_any_place_and_bare_letters_are_refused(self):
         base, start, nines, odd = self.finished(), self.header(), "9" * 400, "is not written as slicers write it"

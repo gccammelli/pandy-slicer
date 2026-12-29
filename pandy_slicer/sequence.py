@@ -68,6 +68,15 @@ AWAY = re.compile(r"\s*G380 S2 Z([0-9]{1,3}(?:\.[0-9]+)?) F900 P15000\s*")
 OFFSET = {"G10", "G29.1", "G52", "G53", "M206", "M290"}
 # Commands whose words each need a number: without one, printers may read a 0 or nothing.
 NUMBERED = {"G0", "G1", "G2", "G3", "G92"}
+# For lines without spaces between the words: see look().
+GLUED_NUMBER = re.compile("[Nn][0-9]*")
+GLUED_MODE = re.compile("([GgMm])([0-9]+)")
+G_COMMAND = re.compile("[Gg]([0-9]+)")
+HIDDEN = re.compile("(?<=[0-9.])[GgMm][0-9]")
+# Not within a name ("temperature-5"); "G1 XYE5" has none.
+MATERIAL = re.compile(r"(?<![^\W\d])[XYZIJKRFE]*E[-+.0-9]|(?<=[ 0-9])E(?= |$)", re.IGNORECASE)
+# Commands that change how all later moves are read: the plane of arcs, inches, absolute or relative.
+MODES = {"G17", "G18", "G19", "G20", "G21", "G90", "G91", "M82", "M83"}
 # The M commands coordinates are read from; their words are checked like a G command's.
 M_WITH_AXES = {"M206", "M290", "M620.1"}
 # The printers whose prime tower Bambu Studio scrapes with the side of the nozzle (Walker.scraping).
@@ -498,11 +507,11 @@ class Walker:
             star != "" and cmd != "M117" and not CHECKSUM.fullmatch(checksum))
         if strange:
             odd = True
-        lays = False
+        glued = odd or written[0].isdigit()  # whether a word may hold more than a letter and its number
         for w in parts[1:]:
             letter, number = w[0].upper(), w[1:]
-            lays = lays or letter == "E" and number[:1] in "+-.0123456789"  # not "extruderTemp=220"
             good = NUMBER.fullmatch(number)
+            glued = glued or number != "" and not good
             if strict and (not "A" <= letter <= "Z" or number and not good) or g and letter in args or numbered and not number:
                 odd = True
             if not number:
@@ -514,9 +523,13 @@ class Walker:
                     args[letter] = value
                 elif strict:
                     odd = True
+        lays = False
+        if (glued or odd) and cmd != "M117":
+            lays, hidden = look(" ".join(parts))
+            odd, strange = odd or hidden, strange or hidden
         # In the start sequence, which is the printer maker's, it isn't refused; but there, too, material is laid nowhere
         # unknown, and nothing is written with strange characters.
-        if odd and (self.printing or strange or g and cmd != "G92" and lays):
+        if odd and (self.printing or strange or lays):
             self.report("written", "", f'"{code.strip()[:40]}" is not written as slicers write it, and Pandy does not follow it.')
         away = AWAY.fullmatch(whole) if cmd == "G380" else None
         self.away_to = float(away.group(1)) if away else None
@@ -973,6 +986,22 @@ class Walker:
                                             f"than {self.name(b.label)}, which is {mm(b.max_top)} tall.")
 
 
+def look(code):
+    """Looks at a line that isn't written as slicers write it for what a printer that needs no spaces may read there. Returns
+    whether a G command lays material, and whether a word hides a command.
+
+    "G1 X110Y110Z10E100" lays material. So may "G1 Z3e1", but not "extruderTemp=220". A second command within a word
+    ("M400G1", "G1 X5M104 S400") would go unseen, and so would a mode the later moves depend on ("G91X0", "N5G91")."""
+    numbered = GLUED_NUMBER.match(code)
+    if numbered:
+        code = code[numbered.end():]
+    mode = GLUED_MODE.match(code)
+    hidden = bool(HIDDEN.search(code) or mode and mode.group(1).upper() + mode.group(2).lstrip("0") in MODES and (
+        numbered or code[mode.end():mode.end() + 1] not in ("", " ")))
+    moves = next((m for m in G_COMMAND.finditer(code) if m.group(1).lstrip("0") != "92"), None)
+    return bool(moves and MATERIAL.search(code, moves.end())), hidden
+
+
 def canonical(w):
     """'G01' is 'G1', 'M620.01' is 'M620.1': leading zeros of the numbers go."""
     if ".0" in w:
@@ -999,6 +1028,8 @@ def densify(path):
     n = math.hypot(qx - px, qy - py)
     if n <= 5:
         return path
+    if math.isnan(n):  # after "G92 X", which is refused already
+        return [(math.nan, math.nan)]
     k = min(1000, math.ceil(n / 5))
     return [(px + (qx - px) * i / k, py + (qy - py) * i / k) for i in range(k + 1)]
 
