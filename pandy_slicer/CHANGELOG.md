@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- A plate with parts that Bambu Studio's command line would print as solid plastic is refused, and the message names them:
+  OrcaSlicer's seam parts, PrusaSlicer's negative parts, modifiers, support blockers and support enforcers, and those of
+  an object with several copies when the file's `Application` entry doesn't start with `BambuStudio-`.
+
 ## 1.6.0
 
 - Bambu Studio's warnings about a plate, such as floating regions without supports, are returned with the sliced file.
