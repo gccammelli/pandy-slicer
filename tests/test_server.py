@@ -75,6 +75,20 @@ class SafetyTest(unittest.TestCase):
         for file in (b"sliced", zip_of({"a": "b"}), sliced("{}"), sliced("[]"), sliced("no json"), sliced(b"\xff\xfe\xfa"), sliced('{"printer_model": ["Bambu Lab P2S"]}')):
             self.assertEqual("", server.sliced_for(file))
 
+    def test_a_sliced_file_that_names_no_model_names_its_preset(self):
+        def sliced(**settings):
+            return server.sliced_for(zip_of({"Metadata/project_settings.config": json.dumps(settings)}))
+        preset = "Bambu Lab P2S 0.4 nozzle"
+        for settings in ({"printer_model": "", "printer_settings_id": preset}, {"printer_settings_id": preset},
+                         {"printer_model": "", "printer_settings_id": "My P2S", "inherits_group": ["0.20mm", "", preset]},
+                         {"printer_settings_id": "My P2S", "inherits_group": "0.20mm;;" + preset}):
+            with self.subTest(settings):
+                self.assertEqual(preset, sliced(**settings))
+        self.assertEqual("Bambu Lab X1 Carbon", sliced(printer_model="Bambu Lab X1 Carbon", printer_settings_id=preset))
+        for settings in ({"printer_settings_id": "My P2S"}, {"inherits_group": []}, {"inherits_group": [preset, ""]}, {"inherits_group": 5}):
+            with self.subTest(settings):
+                self.assertEqual("", sliced(**settings))
+
     def test_refuses_temperatures_beyond_the_printers_limits(self):
         with self.assertRaises(RuntimeError):
             server.check_safe(zip_of({"Metadata/plate_1.gcode": gcode(START + "M104 S999\n")}))

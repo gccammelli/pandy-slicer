@@ -1007,13 +1007,18 @@ def print_path(path: str, printer: str) -> str:
 
 
 def sliced_for(sliced: bytes) -> str:
-    """The model of the printer a [sliced] file is for ("Bambu Lab P2S"), from its settings; "" when it doesn't say."""
+    """The Bambu printer a [sliced] file is for, from its settings: its model ("Bambu Lab P2S") or, when that isn't
+    named, its preset's name or the system preset a user preset comes from. "" when it doesn't say."""
     try:
         with zipfile.ZipFile(io.BytesIO(sliced)) as z:
-            model = json.loads(z.read("Metadata/project_settings.config")).get("printer_model")
+            settings = json.loads(z.read("Metadata/project_settings.config"))
+        inherits = settings.get("inherits_group", "")
+        names = (settings.get("printer_model"), settings.get("printer_settings_id"),
+                 # One entry per preset, the printer's last: a list, or in one string with ";" between them.
+                 inherits[-1] if isinstance(inherits, list) and inherits else str(inherits).split(";")[-1])
     except (zipfile.BadZipFile, KeyError, ValueError, AttributeError):
         return ""
-    return model if isinstance(model, str) else ""
+    return next((n for n in names if isinstance(n, str) and n.startswith("Bambu Lab ")), "")
 
 
 def safe_name(name: str) -> str:
