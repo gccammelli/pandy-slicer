@@ -225,12 +225,17 @@ class PresetsTest(unittest.TestCase):
         args, _ = server.replace_filaments(cfg, ["--load-settings", "a;b", "--load-filaments", "one.json;two.json"], self.X1C, [petg, None])
         self.assertEqual(["--load-settings", "a;b", "--load-filaments"], args[:3])
         self.assertTrue(args[3].endswith("pandy filament 1.json;two.json"))
-        # Loading filaments would switch the project's prime tower off.
-        for tower in ("1", "0"):
-            args, _ = server.replace_filaments({**cfg, "enable_prime_tower": tower}, [], self.X1C, [petg, None])
-            self.assertEqual(f"--enable-prime-tower={tower}", args[-1])
         with self.assertRaisesRegex(RuntimeError, "has 2 filaments, but 1"):
             server.replace_filaments(cfg, [], self.X1C, [petg])
+
+    def test_the_prime_tower_choice_is_kept_when_filaments_are_loaded(self):
+        loaded, two = ["--load-filaments", "a.json;b.json"], {"filament_settings_id": ["a", "b"]}
+        for tower in ("1", "0"):
+            self.assertEqual([*loaded, f"--enable-prime-tower={tower}"], server.keep_prime_tower({**two, "enable_prime_tower": tower}, loaded))
+        # Nothing is said when no filament is loaded, for one filament, or when the project doesn't say.
+        self.assertEqual([], server.keep_prime_tower({**two, "enable_prime_tower": "1"}, []))
+        self.assertEqual(loaded, server.keep_prime_tower({"filament_settings_id": ["a"], "enable_prime_tower": "1"}, loaded))
+        self.assertEqual(loaded, server.keep_prime_tower(two, loaded))
 
     def test_a_designers_own_printer_is_the_system_one_of_its_model(self):
         with open(os.path.join(server.PROFILES, f"{self.X1C}.json"), "w") as f:

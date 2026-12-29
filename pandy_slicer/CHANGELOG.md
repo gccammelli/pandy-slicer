@@ -7,6 +7,8 @@
   flow and speed limits). The settings of the designer's filament were always used before.
 - A plain model, or a project, in a material Bambu Studio has no settings for on that printer is refused, naming the material.
   A plain model was sliced as Bambu PLA Basic before.
+- A project in several filaments keeps its prime tower setting when it is converted to another printer or a filament is
+  replaced. Bambu Studio switched the tower off before.
 - The collision check has the same rules as Pandy's again. New refusals: a smooth time-lapse from OrcaSlicer whose layers
   begin without a Z hop, material laid from a height or place that isn't known, probing and shifted coordinates after the
   print has begun, and moves written in a way slicers don't.

@@ -502,10 +502,15 @@ def replace_filaments(cfg: dict, args: list, machine: str, wanted: list):
         files[i] = write_filament(preset, spool["color"], f"pandy filament {i + 1}")
         applied.append({**spool, "preset": preset["name"]})
     print(f"Filaments chosen for this print: {[a and a['preset'] for a in applied]}")
-    # Bambu Studio's command line switches the prime tower off when it loads filaments, unless it is told.
+    return [*args, "--load-filaments", ";".join(files)], applied
+
+
+def keep_prime_tower(cfg: dict, args: list) -> list:
+    """[args] that also tell Bambu Studio the project's prime tower choice when they load filaments: converted or replaced
+    ones otherwise switch the tower off."""
     tower = cfg.get("enable_prime_tower")
-    keep = [f"--enable-prime-tower={tower}"] if count > 1 and tower in ("0", "1") else []
-    return [*args, "--load-filaments", ";".join(files), *keep], applied
+    several = len(cfg.get("filament_settings_id") or []) > 1
+    return [*args, f"--enable-prime-tower={tower}"] if "--load-filaments" in args and several and tower in ("0", "1") else args
 
 
 def check_applied_filaments(sliced: bytes, applied: list):
@@ -944,11 +949,13 @@ def slice_3mf(data: bytes, plate: int, target: str = "", bed_type: str = "auto",
         # --export-3mf takes a bare name: Bambu Studio puts it in --outputdir.
         extra, converted_from = conversion(healed, target, filament_type, filament_color)
         applied_filaments = []
-        if filaments:
-            if bare:
-                raise RuntimeError("A plain model has no filaments to replace; send its filament_type instead")
+        if filaments and bare:
+            raise RuntimeError("A plain model has no filaments to replace; send its filament_type instead")
+        if filaments or "--load-filaments" in extra:
             cfg = json.loads(zipfile.ZipFile(io.BytesIO(healed)).read("Metadata/project_settings.config"))
-            extra, applied_filaments = replace_filaments(cfg, extra, target or system_printer(cfg), filaments)
+            if filaments:
+                extra, applied_filaments = replace_filaments(cfg, extra, target or system_printer(cfg), filaments)
+            extra = keep_prime_tower(cfg, extra)
         overrides = [f"--{key.replace('_', '-')}={value}{'%' if SETTINGS_BY_KEY[key].get('unit') == '%' else ''}" for key, value in settings.items()]
         cmd = [BAMBU, *WARNING_LOG_ARGS, *extra, *overrides, *(["--arrange", "1"] if bare else []), "--slice", str(plate), "--export-3mf", "sliced.gcode.3mf", "--outputdir", out_dir, "--uptodate", src]
         # The log quotes object names from the project, so it can hold anything: a byte that isn't UTF-8 mustn't fail the slice.
