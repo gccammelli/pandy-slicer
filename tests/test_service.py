@@ -113,6 +113,8 @@ class HttpTest(unittest.TestCase):
             self.assertEqual(200, status)
             self.assertEqual({"path": "cache/Cube.gcode.3mf", "name": "Cube.gcode.3mf", "size": 6, "plates": []}, json.loads(body))
             upload.assert_called_once_with("192.0.2.1", "SN", "code", "Cube.gcode.3mf", b"sliced")
+            status, _, body = self.request("POST", "/slice?upload=1&name=Cube&printer=Bambu%20Lab%20X2D%200.4%20nozzle", b"PKproject", headers)
+            self.assertEqual((200, "ftp:///cache/Cube.gcode.3mf"), (status, json.loads(body)["path"]))
             upload.side_effect = OSError("disconnected")
             status, _, body = self.request("POST", "/slice?upload=1", b"PKproject", headers)
             self.assertEqual(424, status)
