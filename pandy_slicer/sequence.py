@@ -73,7 +73,9 @@ GLUED_NUMBER = re.compile("[Nn][0-9]*")
 GLUED_MODE = re.compile("([GgMm])([0-9]+)")
 G_COMMAND = re.compile("[Gg]([0-9]+)")
 HIDDEN = re.compile("(?<=[0-9.])[GgMm][0-9]")
-# Not within a name ("temperature-5"); "G1 XYE5" has none.
+SIGNED = re.compile("[GMTN][-+.]")
+ANY_MATERIAL = re.compile("[Ee][-+.0-9]")
+# Not within a name ("temperature-5").
 MATERIAL = re.compile(r"(?<![^\W\d])[XYZIJKRFE]*E[-+.0-9]|(?<=[ 0-9])E(?= |$)", re.IGNORECASE)
 # Commands that change how all later moves are read: the plane of arcs, inches, absolute or relative.
 MODES = {"G17", "G18", "G19", "G20", "G21", "G90", "G91", "M82", "M83"}
@@ -501,9 +503,9 @@ class Walker:
         strict, numbered = g or cmd in M_WITH_AXES, cmd in NUMBERED
         # A control character, or a letter, digit or space outside ASCII, is read one way here and another by a printer: what
         # follows it may be a command of its own. Only a message for the display may have one.
-        # The same goes for a letter without its number: "M 104 S400".
+        # The same goes for a letter without its number: "M 104 S400". And for "N-5 G1" and "G+1", where some printers read one.
         # And for what follows a "*" without being a checksum: "M190*S351".
-        strange = foreign or not plain and cmd != "M117" or written in ("G", "M", "T") or (
+        strange = foreign or not plain and cmd != "M117" or written in ("G", "M", "T", "N") or SIGNED.match(written) or (
             star != "" and cmd != "M117" and not CHECKSUM.fullmatch(checksum))
         if strange:
             odd = True
@@ -990,16 +992,18 @@ def look(code):
     """Looks at a line that isn't written as slicers write it for what a printer that needs no spaces may read there. Returns
     whether a G command lays material, and whether a word hides a command.
 
-    "G1 X110Y110Z10E100" lays material. So may "G1 Z3e1", but not "extruderTemp=220". A second command within a word
-    ("M400G1", "G1 X5M104 S400") would go unseen, and so would a mode the later moves depend on ("G91X0", "N5G91")."""
+    "G1 X110Y110Z10E100" lays material, and so may "G1 Z3e1" and "G1 X5SE1": in a move every E with a number counts. In other G
+    commands one within a name doesn't ("G9111 extruderTemp=220 size_e5=1"). A second command within a word ("M400G1",
+    "G1 X5M104 S400") would go unseen, and so would a mode the later moves depend on ("G91X0", "N5G91")."""
     numbered = GLUED_NUMBER.match(code)
     if numbered:
         code = code[numbered.end():]
     mode = GLUED_MODE.match(code)
     hidden = bool(HIDDEN.search(code) or mode and mode.group(1).upper() + mode.group(2).lstrip("0") in MODES and (
         numbered or code[mode.end():mode.end() + 1] not in ("", " ")))
-    moves = next((m for m in G_COMMAND.finditer(code) if m.group(1).lstrip("0") != "92"), None)
-    return bool(moves and MATERIAL.search(code, moves.end())), hidden
+    g = next((m for m in G_COMMAND.finditer(code) if m.group(1).lstrip("0") != "92"), None)
+    move = next((m for m in G_COMMAND.finditer(code) if m.group(1).lstrip("0") in ("", "1", "2", "3")), None)
+    return bool(g and MATERIAL.search(code, g.end()) or move and ANY_MATERIAL.search(code, move.end())), hidden
 
 
 def canonical(w):
