@@ -10,6 +10,9 @@
   of minutes; very large ordinary ones take up to twice as long, 4.4 instead of 2.2 seconds for 19 MB of G-code.
 - Temperatures count in lower case and after spaces, too, and one that is no plain number is refused.
 - If the check itself fails, the reason says so, and the file is still refused. A result without a sliced plate is refused.
+- A plate with parts that Bambu Studio's command line would print as solid plastic is refused, and the message names them:
+  OrcaSlicer's seam parts, PrusaSlicer's negative parts, modifiers, support blockers and support enforcers, and those of
+  an object with several copies when the file's `Application` entry doesn't start with `BambuStudio-`.
 
 ## 1.6.0
 

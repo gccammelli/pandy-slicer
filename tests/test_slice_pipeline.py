@@ -3,6 +3,8 @@ import io
 import json
 import os
 import subprocess
+import time
+import tracemalloc
 import unittest
 import zipfile
 from unittest.mock import Mock, patch
@@ -42,6 +44,132 @@ class SlicePipelineTest(unittest.TestCase):
             with zipfile.ZipFile(io.BytesIO(server.set_bed_type(source, 1, "cool_plate"))) as z:
                 self.assertIn(b"Cool Plate", z.read("Metadata/model_settings.config"))
                 self.assertEqual(cfg, z.read("Metadata/project_settings.config"))
+
+    def test_parts_bambu_studio_would_print_as_solid_are_refused_before_slicing(self):
+        def part(kind, old=False):
+            return f'<part id="1" subtype="normal_part"><metadata key="part_type" value="{kind}"/></part>' if old else f'<part id="1" subtype="{kind}"/>'
+
+        def plate(number, *objects):
+            instances = "".join(f'<model_instance><metadata key="object_id" value="{i}"/></model_instance>' for i in objects)
+            return f'<plate><metadata key="plater_id" value="{number}"/>{instances}</plate>'
+
+        def bambu(first, second="", plates=plate(1, 1) + plate(2, 2)):
+            return {"Metadata/model_settings.config": f'<config><object id="1">{first}</object><object id="2">{second}</object>{plates}</config>'}
+
+        def prusa(volume):
+            return {"Metadata/Slic3r_PE_model.config": f'<config><object id="1"><volume firstid="0" lastid="11"/><volume firstid="12" lastid="23">{volume}</volume></object></config>'}
+
+        def kind(value):
+            return f'<metadata type="volume" key="volume_type" value="{value}"/>'
+
+        def copies(application="", count=2):
+            made = f'<metadata name="Application">{application}</metadata>' if application else ""
+            return {"3D/3dmodel.model": f'<model>{made}<resources/><build>{"""<item objectid="1"/>""" * count}<item objectid="2"/></build></model>'}
+
+        def rels(target):
+            return f'<Relationships><Relationship Target="/a.png" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail"/><Other Target="/3D/3dmodel.model" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/><Relationship Target="/3D/3dmodel.model" Type="3dmodel"/><Relationship Target="{target}" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'
+
+        own = '<metadata name="Application">BambuStudio-02.09.02.65</metadata>'
+        hiding = [
+            '<model><build><item objectid="1"/></build><!--<build><item objectid="8"/>--></model>',
+            '<model><resources><object id="10"><components><component objectid="1"/></components></object></resources><build><item objectid="10"/></build></model>',
+            '<model><resources><object id="1"/></resources><build><item objectid="10"/></build></model>',
+            '<model><build><item objectid="&#49;"/></build></model>', '<!DOCTYPE model [<!ENTITY one "1">]><model><build><item objectid="&one;"/></build></model>',
+            '<model><build><item objectid="4294967297"/></build></model>', '<model><build><item objectid="1"/></build></model>'.encode("utf-16"),
+        ]
+        seam = part("precise_seam_center")
+        refused = [
+            (bambu(seam), 1, "seam parts"), (bambu(part("precise_seam_center", old=True)), 1, "seam parts"), (bambu(part("new_part")), 1, "unknown type"),
+            (bambu(seam), 0, "seam parts"), (bambu(seam), 3, "seam parts"), (bambu(seam, plates=""), 1, "seam parts"),
+            (bambu(seam, plates=plate(1) + plate(2, 2)), 2, "seam parts"),  # on no plate: it can stand on any
+            (prusa(kind("NegativeVolume")), 1, "negative parts"), (prusa(kind("ParameterModifier")), 1, "modifiers"),
+            (prusa(kind("SupportBlocker")), 1, "support blockers"), (prusa(kind("SupportEnforcer")), 1, "support enforcers"),
+            (prusa(kind("New")), 1, "unknown type"), (prusa('<metadata type="volume" key="modifier" value="1"/>'), 1, "modifiers"),
+            ({"Metadata/model_settings.config": "<config>"}, 1, "Couldn't check"),
+            ({**bambu(""), **{"metadata/model_settings.config": "<config/>"}}, 1, "two files"),
+            # Odd forms that Bambu Studio still takes, or that it takes for solid.
+            ({"Metadata\\model_settings.config": bambu(seam)["Metadata/model_settings.config"]}, 1, "seam parts"),
+            ({"Metadata/model_settings.config": ('<?xml version="1.0" encoding="UTF-16"?>' + bambu(seam)["Metadata/model_settings.config"]).encode("utf-16")}, 1, "seam parts"),
+            ({"Metadata/model_settings.config": f'<config><more><object id="01">{seam.replace("<part", "<volume")}</object></more>{plate(1, 1)}</config>'}, 1, "seam parts"),
+            (bambu(part("ParameterModifier")), 1, "modifiers"), (bambu('<part id="1" lastid="5" subtype="modifier_part"/>'), 1, "modifiers"),
+            ({**bambu(part("modifier_part")), **copies()}, 1, "modifiers"), ({**bambu(part("negative_part")), **copies("OrcaSlicer-2.5.5")}, 1, "negative parts"),
+            # Ids that Bambu Studio reads as 0, and settings that it doesn't find.
+            *(({"Metadata/model_settings.config": bambu(part("modifier_part"))["Metadata/model_settings.config"].replace(a, b, 1)}, 1, "modifiers") for a, b in
+              [('<object id="1"', '<object id=" 1"'), ('<object id="1"', "<object"), ('<part id="1"', '<part id=" 1"'), ('<part id="1"', "<part")]),
+            ({**bambu(part("modifier_part")), "3D/3dmodel.model": '<model><build><item objectid=" 1"/></build></model>'}, 1, "modifiers"),
+            *(({**bambu(part(k)), "3D/3dmodel.model": copies(count=n)["3D/3dmodel.model"] + '<!--<build><item objectid="9"/>-->'}, 1, name)
+              for k, n, name in (("precise_seam_center", 1, "seam parts"), ("modifier_part", 2, "modifiers"))),
+            # Files made to hide that the object is printed, or that there are copies.
+            *(({**bambu(seam), "3D/3dmodel.model": model}, 1, "seam parts") for model in hiding),
+            *(({**bambu(part("modifier_part")), "3D/3dmodel.model": f'<model>{head}<resources/><build>{items}</build></model>'}, 1, "modifiers") for head, items in (
+                ("", '<!-- objectid=\' --><item objectid="1"/><item objectid="&#49;"/>'), (f"<!--{own}-->", '<item objectid="1"/>' * 2), (own + own.replace("Bambu", "Other"), '<item objectid="1"/>' * 2),
+                (own.replace("name=", "note=' name=\"Application\"' name=").replace('n">', 'n x">'), '<item objectid="1"/>' * 2))),
+            ({**prusa(kind("NegativeVolume")), "3D/3dmodel.model": hiding[1]}, 1, "negative parts"),
+            ({**bambu(seam), "3D/3dmodel.model": "<model/>", "3D/other.model": hiding[1], "_rels/.rels": rels("/3D/other.model")}, 1, "which model"),
+            ({**bambu(seam), "3D/3dmodel.model": hiding[1], "_rels/.rels": rels("/3d/3DModel.model")}, 1, "seam parts"),
+            *(({**bambu(seam), other: hiding[1], "3D/3dmodel.model": "<model/>"}, 1, "which model") for other in ("3d/3DModel.model", "3D\\3dmodel.model")),
+            ({**bambu(part("modifier_part")), **copies(f"BambuStudio-02.09.02.65")} | {"3D/3dmodel.model": f'<model><?x {own}?><resources/><build>{"""<item objectid="1"/>""" * 2}</build></model>'}, 1, "modifiers"),
+            # A plate that can't be read for sure: it could hold any object.
+            *((bambu(seam, plates=bad + plate(2, 1)), 1, "seam parts") for bad in (
+                plate(1, " 1"), plate(" 1", 1), plate(1, "4294967297"), plate(1, "0000000000001"), plate(1) .replace("</plate>", "<model_instance/></plate>"), plate(1, 1) + plate(1, 2))),
+            (bambu(seam, plates=plate(0, 2) + plate(1, 2) + plate(2, 1)), 0, "seam parts"),
+            ({"Metadata/model_settings.config": " " * (5 << 20) + "<config/>"}, 1, "too big"),
+            ({"Metadata/model_settings.config": "<config>" + "<a>" * 5 + "</a>" * 5 + "</config>"}, 1, "check the model.s parts"),
+            *(({place + "model_settings.config": "<config/>"}, 1, "wrong place") for place in ("./Metadata/", "/Metadata/", "")),
+            ({**bambu(seam), "3D/other.model": copies()["3D/3dmodel.model"].replace('"1"', '"3"')}, 1, "seam parts"),  # not surely the one it prints
+        ]
+        for files, number, reason in refused:
+            with self.subTest(files=files, plate=number), patch.object(server.subprocess, "run") as run, self.assertRaisesRegex(RuntimeError, reason):
+                server.slice_3mf(zip_of({"Metadata/project_settings.config": "{}", **files}), number)
+            run.assert_not_called()
+        known = ("normal_part", "", "negative_part", "modifier_part", "support_blocker", "support_enforcer")
+        for files, number in [(bambu(seam), 2), *((bambu(part(k)), 1) for k in known), (prusa(kind("ModelPart")), 1), (prusa(""), 1), ({}, 1),
+                              ({**bambu(part("modifier_part")), **copies("BambuStudio-02.09.02.65")}, 1), ({**bambu(part("modifier_part")), **copies(count=1)}, 1),
+                              ({**bambu(part("modifier_part")), **copies()}, 2), ({**bambu(""), **copies()}, 1),
+                              # Not in the file, so nothing of it prints.
+                              ({**bambu(seam), **copies(count=0)}, 1), ({**prusa(kind("NegativeVolume")), **copies(count=0)}, 1),
+                              ({**bambu(seam), **copies(count=0), "_rels/.rels": rels("/3D/3dmodel.model")}, 1)]:
+            with self.subTest(files=files, plate=number):
+                server.check_parts(zip_of(files), number)
+
+    def test_files_made_to_take_forever_are_soon_checked(self):
+        many = 200_000
+        start = time.monotonic()
+        for tag in (b"<metadata name ", b"<item ", b"<item objectid ", b"<item objectid='1'/> "):
+            self.assertLessEqual(len(server.split_copies(b"<model>" + tag * many, {1})), 1)
+        for first, last in (('<object id="1">', "</object>"), ('<part id="1" subtype="modifier_part">', "</part>")):
+            with self.assertRaisesRegex(RuntimeError, "Couldn't check"):
+                server.check_parts(zip_of({"Metadata/model_settings.config": "<config>" + first * many + last * many + "</config>"}), 1)
+        self.assertLess(time.monotonic() - start, 30)
+
+    def test_a_file_with_very_many_ids_is_checked_without_keeping_them(self):
+        model = b"<model>" + b"".join(b'<object id="%d"/><item objectid="%d"/>' % (i, i) for i in range(200_000))
+        settings = '<config><object id="%d"><part id="1" subtype="modifier_part"/><part id="2" subtype="precise_seam_center"/></object></config>'
+        data = [zip_of({"Metadata/model_settings.config": settings % i, "3D/3dmodel.model": model}) for i in (199_999, 200_000)]
+        tracemalloc.start()
+        try:
+            with self.assertRaisesRegex(RuntimeError, "seam parts"):
+                server.check_parts(data[0], 1)
+            server.check_parts(data[1], 1)  # not in the file
+            self.assertLess(tracemalloc.get_traced_memory()[1], 3 * len(model))
+        finally:
+            tracemalloc.stop()
+
+    def test_a_file_that_lies_about_its_length_is_not_unpacked(self):
+        real = 64 << 20
+        settings = '<config><object id="1"><part id="1" subtype="precise_seam_center"/></object></config>'
+        for name, files in (("Metadata/model_settings.config", {}), ("3D/3dmodel.model", {"Metadata/model_settings.config": settings})):
+            made = io.BytesIO(zip_of(files))
+            with zipfile.ZipFile(made, "a", zipfile.ZIP_DEFLATED) as z:
+                z.writestr(name, b" " * real)
+            data = made.getvalue().replace(real.to_bytes(4, "little"), (100).to_bytes(4, "little"))
+            tracemalloc.start()
+            try:
+                with self.subTest(name=name), self.assertRaisesRegex(zipfile.BadZipFile, "CRC"):
+                    server.check_parts(data, 1)
+                self.assertLess(tracemalloc.get_traced_memory()[1], 4 << 20)
+            finally:
+                tracemalloc.stop()
 
     def test_successful_slice_preserves_pictures_summarises_and_cleans_workspace(self):
         source = zip_of({"Metadata/project_settings.config": "{}", "Metadata/plate_1.png": b"picture"})
