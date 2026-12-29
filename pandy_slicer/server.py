@@ -402,8 +402,8 @@ def alike(a: str, b: str) -> bool:
 
 def spool_preset(machine: str, kind: str, filament_id: str = "") -> dict:
     """The preset for a loaded spool on the printer [machine], its inherited values merged in: the very filament the
-    printer names ([filament_id], "GFG99") unless it is one of another material, else the generic one of its material [kind] ("PETG"), else Bambu's. Raises when
-    there is none: another material's temperatures must never stand in for it."""
+    printer names ([filament_id], "GFG99") unless it is one of another material, else the generic one of its material [kind]
+    ("PETG"), else Bambu's. Raises when there is none: another material's temperatures must never stand in for it."""
     presets = filament_presets()
     offered = [resolved_filament(presets, name) for name in sorted(presets)
                if presets[name].get("instantiation") == "true" and machine in (presets[name].get("compatible_printers") or [])]
@@ -440,7 +440,7 @@ def bare_filament(filament_type: str, color: str, suffix: str, target: str) -> s
     kind = re.sub(r"[^A-Za-z0-9+\- ]", "", filament_type or "").strip()
     candidates = [f"Bambu {kind} Basic @{suffix}", f"Bambu {kind} @{suffix}", f"Generic {kind} @{suffix}"] if kind else [f"Bambu PLA Basic @{suffix}"]
     chosen = next((name for name in candidates if preset_path(folder, name)), None)
-    preset = flatten_preset(folder, chosen) if chosen or not kind else spool_preset(target, kind)
+    preset = flatten_preset(folder, chosen) if chosen else spool_preset(target, kind or "PLA")
     print(f"Plain model: filament {chosen or preset.get('name')}")
     return write_filament(preset, color, "pandy filament")
 
@@ -470,6 +470,17 @@ def parse_filaments(raw: str) -> list:
     return checked if any(checked) else []
 
 
+def system_printer(cfg: dict) -> str:
+    """The system printer preset a project is for: its own one, or for a designer's ("My X1C") that of its model and nozzle."""
+    name = cfg.get("printer_settings_id", "")
+    if preset_path(PROFILES, name):
+        return name
+    system = f"{cfg.get('printer_model', '')} {cfg.get('printer_variant', '')} nozzle"
+    if not preset_path(PROFILES, system):
+        raise RuntimeError(f"Bambu Studio doesn't know the project's printer {name}; choose the printer to slice for")
+    return system
+
+
 def replace_filaments(cfg: dict, args: list, machine: str, wanted: list):
     """[args] with the project's filaments replaced by the [wanted] spools' presets for [machine]; the others stay as they
     are. Returns (args, applied), where applied lists the presets used."""
@@ -491,7 +502,10 @@ def replace_filaments(cfg: dict, args: list, machine: str, wanted: list):
         files[i] = write_filament(preset, spool["color"], f"pandy filament {i + 1}")
         applied.append({**spool, "preset": preset["name"]})
     print(f"Filaments chosen for this print: {[a and a['preset'] for a in applied]}")
-    return [*args, "--load-filaments", ";".join(files)], applied
+    # Bambu Studio's command line switches the prime tower off when it loads filaments, unless it is told.
+    tower = cfg.get("enable_prime_tower")
+    keep = [f"--enable-prime-tower={tower}"] if count > 1 and tower in ("0", "1") else []
+    return [*args, "--load-filaments", ";".join(files), *keep], applied
 
 
 def check_applied_filaments(sliced: bytes, applied: list):
@@ -934,7 +948,7 @@ def slice_3mf(data: bytes, plate: int, target: str = "", bed_type: str = "auto",
             if bare:
                 raise RuntimeError("A plain model has no filaments to replace; send its filament_type instead")
             cfg = json.loads(zipfile.ZipFile(io.BytesIO(healed)).read("Metadata/project_settings.config"))
-            extra, applied_filaments = replace_filaments(cfg, extra, target or cfg.get("printer_settings_id", ""), filaments)
+            extra, applied_filaments = replace_filaments(cfg, extra, target or system_printer(cfg), filaments)
         overrides = [f"--{key.replace('_', '-')}={value}{'%' if SETTINGS_BY_KEY[key].get('unit') == '%' else ''}" for key, value in settings.items()]
         cmd = [BAMBU, *WARNING_LOG_ARGS, *extra, *overrides, *(["--arrange", "1"] if bare else []), "--slice", str(plate), "--export-3mf", "sliced.gcode.3mf", "--outputdir", out_dir, "--uptodate", src]
         # The log quotes object names from the project, so it can hold anything: a byte that isn't UTF-8 mustn't fail the slice.

@@ -225,8 +225,20 @@ class PresetsTest(unittest.TestCase):
         args, _ = server.replace_filaments(cfg, ["--load-settings", "a;b", "--load-filaments", "one.json;two.json"], self.X1C, [petg, None])
         self.assertEqual(["--load-settings", "a;b", "--load-filaments"], args[:3])
         self.assertTrue(args[3].endswith("pandy filament 1.json;two.json"))
+        # Loading filaments would switch the project's prime tower off.
+        for tower in ("1", "0"):
+            args, _ = server.replace_filaments({**cfg, "enable_prime_tower": tower}, [], self.X1C, [petg, None])
+            self.assertEqual(f"--enable-prime-tower={tower}", args[-1])
         with self.assertRaisesRegex(RuntimeError, "has 2 filaments, but 1"):
             server.replace_filaments(cfg, [], self.X1C, [petg])
+
+    def test_a_designers_own_printer_is_the_system_one_of_its_model(self):
+        with open(os.path.join(server.PROFILES, f"{self.X1C}.json"), "w") as f:
+            json.dump({"name": self.X1C}, f)
+        self.assertEqual(self.X1C, server.system_printer({"printer_settings_id": self.X1C}))
+        self.assertEqual(self.X1C, server.system_printer({"printer_settings_id": "My X1C", "printer_model": "Bambu Lab X1 Carbon", "printer_variant": "0.4"}))
+        with self.assertRaisesRegex(RuntimeError, "doesn't know the project's printer My X1C"):
+            server.system_printer({"printer_settings_id": "My X1C"})
 
     def test_the_filaments_parameter_is_checked(self):
         self.assertEqual([], server.parse_filaments(""))
