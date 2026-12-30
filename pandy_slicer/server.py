@@ -681,7 +681,8 @@ def check_safe(sliced: bytes):
     """Refuses a sliced file whose plates lack Bambu's printer start sequence (homing, leveling, purge line,
     calibrations), recognised by its G29 and M1002 commands: a placeholder start G-code makes the printer go straight
     to the first layer. Also refuses nozzle, bed or chamber temperatures above any Bambu printer's limits, and any move
-    that would drive the toolhead into what is already printed (sequence.py: objects printed one after another)."""
+    that would drive the toolhead into what is already printed (sequence.py: objects printed one after another), and anything
+    printed where the prime tower prints."""
     z = zipfile.ZipFile(io.BytesIO(sliced))
     if not any(re.fullmatch(r"Metadata/plate_\d+\.gcode", n) for n in z.namelist()):
         raise RuntimeError("Bambu Studio returned a file without a sliced plate, so there is nothing to print")
@@ -713,6 +714,10 @@ def check_safe(sliced: bytes):
             if collisions:
                 raise RuntimeError(f"The sliced file would drive the toolhead into what it has printed, so it isn't safe "
                                    f"to print ({n}, {collisions[0]})")
+            listed = n.removesuffix(".gcode") + ".json"
+            tower = sequence.in_tower(z.read(listed) if listed in z.namelist() else None, g)
+            if tower:
+                raise RuntimeError(f"The sliced file isn't safe to print: {tower}")
 
 
 def bare_model(data: bytes) -> bool:

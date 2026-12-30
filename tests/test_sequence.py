@@ -715,6 +715,22 @@ class ServerTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "drive the toolhead into what it has printed.*plate_1.gcode.*the toolhead"):
             server.check_safe(sliced(good.replace("G1 X200 Y20", "G1 X60 Y20")))
 
+    def test_check_safe_refuses_what_prints_into_the_prime_tower(self):
+        spec = importlib.util.spec_from_file_location("server", os.path.join(HERE, "..", "pandy_slicer", "server.py"))
+        server = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(server)
+        gcode = HEADER.replace("G29", "M1002 gcode_claim_action : 2\nG29") + column()
+        for listed in (b"{}", None):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as z:
+                z.writestr("Metadata/plate_1.gcode", gcode)
+                if listed:
+                    z.writestr("Metadata/plate_1.json", listed)
+            with unittest.mock.patch.object(server.sequence, "in_tower", create=True, return_value="It is in the tower.") as in_tower:
+                with self.assertRaisesRegex(RuntimeError, "isn't safe to print: It is in the tower"):
+                    server.check_safe(buf.getvalue())
+            self.assertEqual(listed, in_tower.call_args.args[0])
+
 
 class InTowerTest(unittest.TestCase):
     """Whether something prints where the prime tower does: the lines of both, layer by layer."""
