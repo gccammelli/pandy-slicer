@@ -9,6 +9,8 @@
   A plain model was sliced as Bambu PLA Basic before.
 - A project in several filaments keeps its prime tower setting when it is converted to another printer or a filament is
   replaced. Bambu Studio switched the tower off before.
+- Printing on the X2D works: its sliced files are no longer refused for a missing start sequence (nor are the P2S's
+  and A2L's), its certificate is trusted, and the print starts from the right address. Thanks to TomK.
 - The collision check has the same rules as Pandy's again. New refusals: a smooth time-lapse from OrcaSlicer whose layers
   begin without a Z hop, material laid from a height or place that isn't known, probing and shifted coordinates after the
   print has begun, and moves written in a way slicers don't.

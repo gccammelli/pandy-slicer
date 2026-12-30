@@ -7,6 +7,14 @@ from test_server import server
 
 
 class TransportTest(unittest.TestCase):
+    def test_every_shipped_ca_chains_to_a_shipped_root(self):
+        """A device CA without its root (the X2D's BBL CA2 RSA once) makes every upload to that printer fail."""
+        cas = server.printer_context("").get_ca_certs()
+        roots = [c["subject"] for c in cas if c["subject"] == c["issuer"]]
+        self.assertIn("BBL Device CA N6-V2", [dict(x[0] for x in c["subject"]).get("commonName") for c in cas])
+        for c in cas:
+            self.assertIn(c["issuer"], roots)
+
     def test_implicit_tls_wraps_control_and_resumes_protected_data_session(self):
         context = Mock()
         ftp = server.ImplicitFtps(context=context)

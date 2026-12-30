@@ -685,7 +685,8 @@ def check_safe(sliced: bytes):
                 g = g.replace("\r\n", "\n").replace("\r", "\n")
             first = g.find("; CHANGE_LAYER")
             head = g[:first if first > 0 else len(g)]
-            if not (re.search(r"^G28\b", head, re.M) and re.search(r"^(G29|M1002)\b", head, re.M)):
+            # Bambu indents some start sequences (every G28 of the X2D's), so leading spaces are allowed.
+            if not (re.search(r"^[ \t]*G28\b", head, re.M) and re.search(r"^[ \t]*(G29|M1002)\b", head, re.M)):
                 raise RuntimeError("The sliced file lacks the printer's start sequence (homing, bed leveling, purge "
                                    "line), so it isn't safe to print. The profile is missing its printer settings.")
             for m in TEMPERATURE.finditer(g):
@@ -1149,6 +1150,13 @@ def upload(ip: str, serial: str, code: str, name: str, data: bytes) -> str:
     return f"cache/{name}"
 
 
+def print_path(path: str, printer: str) -> str:
+    """The uploaded file's [path] as the print command for preset [printer] needs it. The X2D's FTP root is its USB drive:
+    it refuses the file:///sdcard/ address Pandy makes from a bare path (error 0500-4002) and takes an ftp:/// one, as
+    Home Assistant's Bambu Lab integration sends. Pandy passes a path with "//" on unchanged."""
+    return f"ftp:///{path}" if printer.startswith("Bambu Lab X2D ") else path
+
+
 def safe_name(name: str) -> str:
     name = re.sub(r"[^\w .()+-]", "_", os.path.basename(name or "model")).strip() or "model"
     name = re.sub(r"(\.gcode)?\.3mf$", "", name, flags=re.I)
@@ -1267,7 +1275,7 @@ class Handler(BaseHTTPRequestHandler):
                 # Not 502: Home Assistant's and Cloudflare's proxies replace a 502's body with their own page, which hid this reason.
                 print(f"Couldn't put the file on the printer at {ip}: {type(e).__name__}: {e}")
                 return self._json(424, {"error": f"Couldn't put the file on the printer: {e}"})
-            return self._json(200, {"path": path, "name": name, "size": len(sliced), **info})
+            return self._json(200, {"path": print_path(path, q.get("printer", "")), "name": name, "size": len(sliced), **info})
         self._send(200, sliced, "application/octet-stream",
                    {"X-Pandy-Result": result_header(info), "Content-Disposition": content_disposition(name)})
 

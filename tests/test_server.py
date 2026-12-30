@@ -41,6 +41,21 @@ class SafetyTest(unittest.TestCase):
     def test_accepts_bambus_start_sequence(self):
         server.check_safe(zip_of({"Metadata/plate_1.gcode": gcode(START)}))
 
+    def test_accepts_an_indented_start_sequence(self):
+        """The X2D's: every G28 in Bambu's template is indented."""
+        server.check_safe(zip_of({"Metadata/plate_1.gcode": gcode("  M1002 gcode_claim_action : 13\n  G28 X T300 R\n  G28 Z P0 T400\n")}))
+        with self.assertRaises(RuntimeError):
+            server.check_safe(zip_of({"Metadata/plate_1.gcode": gcode("  M1002 gcode_claim_action : 13\n  ; G28 X\n")}))
+
+    def test_refuses_an_indented_temperature_beyond_the_limits(self):
+        with self.assertRaises(RuntimeError):
+            server.check_safe(zip_of({"Metadata/plate_1.gcode": gcode(START + "  M104 S999\n")}))
+
+    def test_the_x2d_gets_an_ftp_address(self):
+        self.assertEqual("ftp:///cache/Cube.gcode.3mf", server.print_path("cache/Cube.gcode.3mf", "Bambu Lab X2D 0.4 nozzle"))
+        for printer in ("", "Bambu Lab P1S 0.4 nozzle", "Bambu Lab H2D 0.4 nozzle"):
+            self.assertEqual("cache/Cube.gcode.3mf", server.print_path("cache/Cube.gcode.3mf", printer))
+
     def test_refuses_temperatures_beyond_the_printers_limits(self):
         with self.assertRaises(RuntimeError):
             server.check_safe(zip_of({"Metadata/plate_1.gcode": gcode(START + "M104 S999\n")}))
