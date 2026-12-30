@@ -1068,10 +1068,18 @@ def in_tower(plate, gcode: str):
     Pandy's (TowerLines.kt). [plate]: the bytes of its Metadata/plate_N.json, or None. The slicers refuse an object that
     crosses the tower's outline, but not one that is wholly within it: with several filaments the two print in the same
     place. A plate that lists a tower but can't be checked is refused."""
-    box = tower_box(plate)
+    try:
+        box = tower_box(plate)
+    except (ArithmeticError, AttributeError, KeyError, MemoryError, RecursionError, TypeError, ValueError):
+        return ("Pandy Slicer couldn't check that nothing prints where the prime tower does: the plate's list of objects "
+                "can't be read. Slice again.")
     if box is None:
         return None
     where = f"X {box[0]:.0f} to {box[2]:.0f} mm, Y {box[1]:.0f} to {box[3]:.0f} mm"
+    area = printable_area(config(gcode))  # the whole plane when the settings don't say
+    # The place is worked out before slicing; a tower that came out larger than that must not be printed off the plate.
+    if not (box[0] >= area[0] - 0.05 and box[1] >= area[1] - 0.05 and box[2] <= area[2] + 0.05 and box[3] <= area[3] + 0.05):
+        return f"The prime tower reaches past the edge of the plate: {where}. Use fewer filaments or a lower plate and slice again."
     try:
         found = prints_into(box, gcode)
     except (ArithmeticError, MemoryError, ValueError):
@@ -1083,18 +1091,14 @@ def in_tower(plate, gcode: str):
 
 
 def tower_box(plate):
-    """Where the prime tower stands (left, front, right, back), or None when the list of objects tells of none."""
-    try:
-        entries = json.loads(plate)["bbox_objects"]
-    except (KeyError, TypeError, ValueError):
+    """Where the prime tower stands (left, front, right, back), or None when there is no list of objects or it lists no
+    tower. Raises when the list, or the tower's entry in it, can't be read: then nobody knows where the tower is."""
+    if plate is None:
         return None
-    for entry in entries if isinstance(entries, list) else ():
-        try:  # each by itself: an odd one must not hide the others
+    for entry in json.loads(plate)["bbox_objects"]:
+        if entry.get("name") == "wipe_tower" and int(entry.get("id") or 0) >= 1000:
             left, front, right, back = map(float, entry["bbox"])
-            if entry["name"] == "wipe_tower" and int(entry.get("id") or 0) >= 1000:
-                return left, front, right, back
-        except (KeyError, OverflowError, TypeError, ValueError):
-            pass
+            return left, front, right, back
     return None
 
 
@@ -1131,8 +1135,7 @@ def prints_into(box, gcode: str):
             to_x = x + words.get("X", 0.0) if relative else words.get("X", x)
             to_y = y + words.get("Y", 0.0) if relative else words.get("Y", y)
             pushed = words.get("E", 0.0) if relative_e else words.get("E", e) - e
-            if not relative_e:
-                e = words.get("E", e)
+            e = e + words.get("E", 0.0) if relative_e else words.get("E", e)
             is_tower = own or feature == "Prime tower"
             if pushed > 0 and command != "0" and ("X" in words or "Y" in words) and (is_tower or feature not in NOT_OBJECTS):
                 if command != "1" and ("I" in words or "J" in words):

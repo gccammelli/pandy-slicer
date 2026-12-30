@@ -778,7 +778,7 @@ class InTowerTest(unittest.TestCase):
                       "G1 X30 Y226\nG01 Y232 E1"):
             self.assertEqual(self.SAID, after(moves), moves)
         for moves in ("G1 X130 Y130\nG2 X130 Y130 I4 J0 E1", "G1 X30 Y230\nG1 X36 E-1\nG1 E1\nG0 X30 E1\nG29.1 X36 E1\nG4 X30 E1",
-                      "M82\nG92 E5\nG1 X30 Y230\nG1 X36 E4.5\nG1 X30 E4.5", "G1 X130 Y230\nG91\nG1 X6 Y-1 E1\nG90\nG1 X130 E1"):
+                      "M82\nG92 E5\nG1 X30 Y230\nG1 X36 E4.5\nG1 X30 E4.5", "G92 E0\nG1 E5\nM82\nG1 X30 Y230\nG1 X36 E4", "G1 X130 Y230\nG91\nG1 X6 Y-1 E1\nG90\nG1 X130 E1"):
             self.assertIsNone(after(moves), moves)
         marked = "; CHANGE_LAYER\n; WIPE_TOWER_START\nG1 X20 Y230\nG1 X40 Y230 E1\n; WIPE_TOWER_END\n"
         self.assertIsNone(self.said(marked))
@@ -791,14 +791,25 @@ class InTowerTest(unittest.TestCase):
         with unittest.mock.patch.object(sequence, "squares_of", side_effect=MemoryError):
             self.assertEqual(said, self.said(self.layer(self.SOLID, self.PIN)))
         for odd in ([50, 220, 15, 246], [0, 0, 9e9, 9e9], [15, 220, 50, float("nan")]):
-            self.assertIn("couldn't check", self.said(self.layer(self.SOLID), {**self.TOWER, "bbox": odd}))
+            self.assertIsNotNone(self.said(self.layer(self.SOLID), {**self.TOWER, "bbox": odd}), odd)
 
     def test_a_list_that_does_not_tell_refuses_nothing(self):
         both = self.layer(self.SOLID, self.PIN)
-        for plate in (None, b"", b"{}", b"[]", b"\xff", b'{"bbox_objects":3}', b'{"bbox_objects":[{"name":"wipe_tower","id":1000}]}'):
+        for plate in (None, b'{"bbox_objects":[]}', b'{"bbox_objects":[{"name":"a","id":1}]}'):
             self.assertIsNone(sequence.in_tower(plate, both), plate)
-        for odd in (None, 3, {}, {**self.TOWER, "bbox": [1, 2]}, {**self.TOWER, "id": float("inf")}, {**self.TOWER, "bbox": ["left", 2, 3, 4]}):
-            self.assertEqual(self.SAID, self.said(both, odd, self.TOWER), odd)
+
+    def test_a_list_that_cannot_be_read_is_refused(self):
+        both = self.layer(self.SOLID, self.PIN)
+        for plate in (b"", b"{}", b"[]", b"\xff", b"[" * 100000, b'{"bbox_objects":3}', b'{"bbox_objects":[3]}',
+                      b'{"bbox_objects":[{"name":"wipe_tower","id":1000}]}'):
+            self.assertIn("list of objects can't be read", sequence.in_tower(plate, both), plate[:60])
+        for odd in ({**self.TOWER, "bbox": [1, 2]}, {**self.TOWER, "id": float("inf")}, {**self.TOWER, "bbox": ["left", 2, 3, 4]}):
+            self.assertIn("list of objects can't be read", self.said(both, odd, self.TOWER), odd)
+
+    def test_a_tower_past_the_edge_of_the_plate_is_refused(self):
+        for area, refused in (("0x0,256x0,256x256,0x256", False), ("0x0,40x0,40x256,0x256", True), ("0x0,256x0,256x230,0x230", True)):
+            said = self.said(self.layer(self.SOLID) + f"; CONFIG_BLOCK_START\n; printable_area = {area}\n; CONFIG_BLOCK_END\n")
+            self.assertEqual(refused, said is not None and "past the edge of the plate" in said, (area, said))
 
 
 if __name__ == "__main__":

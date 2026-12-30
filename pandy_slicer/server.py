@@ -481,6 +481,12 @@ def system_printer(cfg: dict) -> str:
     return system
 
 
+def same_filament(cfg: dict, i: int, spool: dict) -> bool:
+    """Whether the [spool] is surely the project's filament [i]: the same filament ID, and the same material."""
+    ids, kinds = cfg.get("filament_ids") or [], cfg.get("filament_type") or []
+    return i < len(ids) and i < len(kinds) and spool["id"] == ids[i] != "" and spool["type"].upper() == str(kinds[i]).upper()
+
+
 def replace_filaments(cfg: dict, args: list, machine: str, wanted: list):
     """[args] with the project's filaments replaced by the [wanted] spools' presets for [machine]; the others stay as they
     are. Returns (args, applied), where applied lists the presets used."""
@@ -503,11 +509,13 @@ def replace_filaments(cfg: dict, args: list, machine: str, wanted: list):
         applied.append({**spool, "preset": preset["name"]})
     print(f"Filaments chosen for this print: {[a and a['preset'] for a in applied]}")
     args += ["--load-filaments", ";".join(files)]
-    # Bambu Studio keeps the project's purge volumes unless it is told the colours; new colours need new volumes.
+    # Bambu Studio keeps the project's purge volumes unless it is told the colours. They are the designer's for those very
+    # filaments: another colour, or a spool that isn't surely the same filament, needs new ones.
     before = cfg.get("filament_colour") or []
     if count > 1 and len(before) == count and all(before):
         after = [(spool and spool["color"]) or old for spool, old in zip(wanted, before)]
-        if [c[:7].upper() for c in after] != [c[:7].upper() for c in before]:
+        if [c[:7].upper() for c in after] != [c[:7].upper() for c in before] \
+                or any(spool and not same_filament(cfg, i, spool) for i, spool in enumerate(wanted)):
             args.append(f"--filament-colour={';'.join(after)}")
     return args, applied
 

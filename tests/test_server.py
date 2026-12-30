@@ -243,16 +243,23 @@ class PresetsTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "has 2 filaments, but 1"):
             server.replace_filaments(cfg, [], self.X1C, [petg])
 
-    def test_new_colours_get_new_purge_volumes(self):
+    def test_new_colours_or_filaments_get_new_purge_volumes(self):
         self.spool_presets()
-        cfg = {"filament_settings_id": ["a", "b"], "filament_colour": ["#FFFFFF", "#0000FF"]}
-        petg = {"type": "PETG", "id": "GFG02", "color": "#000000"}
-        args, _ = server.replace_filaments(cfg, [], self.X1C, [petg, None])
-        self.assertEqual("--filament-colour=#000000;#0000FF", args[-1])
-        # The designer's volumes stay when no colour changes, or the spool doesn't say its own.
+        cfg = {"filament_settings_id": ["a", "b"], "filament_colour": ["#FFFFFF", "#0000FF"],
+               "filament_ids": ["GFG02", "GFA00"], "filament_type": ["PETG", "PLA"]}
+        same = {"type": "PETG", "id": "GFG02", "color": "#FFFFFF"}
+
+        def told(spool):
+            args, _ = server.replace_filaments(cfg, [], self.X1C, [spool, None])
+            return [a for a in args if a.startswith("--filament-colour")]
+
+        self.assertEqual(["--filament-colour=#000000;#0000FF"], told({**same, "color": "#000000"}))
+        # The designer's volumes stay for the very same filament in the same colour, or without a colour of its own.
         for color in ("#FFFFFF", ""):
-            args, _ = server.replace_filaments(cfg, [], self.X1C, [{**petg, "color": color}, None])
-            self.assertFalse([a for a in args if a.startswith("--filament-colour")], color)
+            self.assertEqual([], told({**same, "color": color}), color)
+        # Another filament ID, or none, or another material: the same colour needs new volumes, too.
+        for other in ({**same, "id": "GFG99"}, {**same, "id": ""}, {**same, "type": "PLA"}):
+            self.assertEqual(["--filament-colour=#FFFFFF;#0000FF"], told(other), other)
 
     def test_the_prime_tower_choice_is_kept_when_filaments_are_loaded(self):
         loaded, two = ["--load-filaments", "a.json;b.json"], {"filament_settings_id": ["a", "b"]}

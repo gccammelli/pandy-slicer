@@ -9,7 +9,8 @@
   A plain model was sliced as Bambu PLA Basic before.
 - A project in several filaments keeps its prime tower setting when it is converted to another printer or a filament is
   replaced. Bambu Studio switched the tower off before.
-- When a chosen spool changes a colour of a print in several filaments, the purge volumes are calculated again.
+- When a chosen spool is another filament or colour than the project's, in a print with several filaments, the purge
+  volumes are calculated again.
 - Printing on the X2D works: its sliced files are no longer refused for a missing start sequence (nor are the P2S's
   and A2L's), its certificate is trusted, and the print starts from the right address. Thanks to TomK.
 - The collision check has the same rules as Pandy's again. New refusals: a smooth time-lapse from OrcaSlicer whose layers
