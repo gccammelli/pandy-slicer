@@ -17,6 +17,8 @@
 - Plates in two filaments for the P3C, H3C and A1 mini are no longer refused by mistake, nor is the P3C's own end code.
 - The check of a large plate takes about 300 MB less memory. Tall plates in two filaments are checked in seconds instead
   of minutes; very large ordinary ones take up to twice as long, 4.4 instead of 2.2 seconds for 19 MB of G-code.
+- A plate on which something prints where the prime tower does is refused. Bambu Studio refuses an object that crosses the
+  tower's outline, but not one that is wholly within it: with two filaments both print in the same place.
 - Temperatures count in lower case and after spaces, too, and one that is no plain number is refused.
 - If the check itself fails, the reason says so, and the file is still refused. A result without a sliced plate is refused.
 - A plate with parts that Bambu Studio's command line would print as solid plastic is refused, and the message names them:

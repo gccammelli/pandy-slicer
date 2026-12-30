@@ -18,6 +18,7 @@ travelled between high enough. Clearances are the file's own, made no less safe 
 Standard library only.
 """
 import bisect
+import json
 import math
 import re
 
@@ -1051,3 +1052,137 @@ def problems(gcode: str):
     w = Walker(values)
     w.printing = True
     return w.run(gcode)
+
+
+# The lines of a plate that matter for the prime tower: moves, what they are measured from, layers and features.
+TOWER_LINE = re.compile(r"^(?:G0*([0-3]|9[012])(?![\d.])([^;\n]*)|(M8[23])(?!\d)|; (CHANGE_LAYER|WIPE_TOWER_START|WIPE_TOWER_END)|; FEATURE:([^\n]*))", re.M)
+TOWER_WORD = re.compile(r"([XYEIJ])([-+]?(?:\d+\.?\d*|\.\d+))")
+CELL = 0.4            # mm: the squares in which the tower's lines and all others are compared
+LOW = -50.0           # where the squares are counted from
+SHARED = 3            # this many squares of a layer may have both: lines that only touch
+NOT_OBJECTS = ("", "Custom", "Skirt")  # what comes before the first feature, the printer's own code, the line round everything
+
+
+def in_tower(plate, gcode: str):
+    """What is wrong when a sliced plate prints something where it prints the prime tower, or None: the same rule as
+    Pandy's (TowerLines.kt). [plate]: the bytes of its Metadata/plate_N.json, or None. The slicers refuse an object that
+    crosses the tower's outline, but not one that is wholly within it: with several filaments the two print in the same
+    place. A plate that lists a tower but can't be checked is refused."""
+    box = tower_box(plate)
+    if box is None:
+        return None
+    where = f"X {box[0]:.0f} to {box[2]:.0f} mm, Y {box[1]:.0f} to {box[3]:.0f} mm"
+    try:
+        found = prints_into(box, gcode)
+    except (ArithmeticError, MemoryError, ValueError):
+        found = None
+    if found is None:
+        return (f"Pandy Slicer couldn't check whether something prints in the prime tower's place: {where}. "
+                "Keep that place free and slice again.")
+    return f"An object stands where the prime tower prints: {where}. Move it away from there and slice again." if found else None
+
+
+def tower_box(plate):
+    """Where the prime tower stands (left, front, right, back), or None when the list of objects tells of none."""
+    try:
+        entries = json.loads(plate)["bbox_objects"]
+    except (KeyError, TypeError, ValueError):
+        return None
+    for entry in entries if isinstance(entries, list) else ():
+        try:  # each by itself: an odd one must not hide the others
+            left, front, right, back = map(float, entry["bbox"])
+            if entry["name"] == "wipe_tower" and int(entry.get("id") or 0) >= 1000:
+                return left, front, right, back
+        except (KeyError, OverflowError, TypeError, ValueError):
+            pass
+    return None
+
+
+def prints_into(box, gcode: str):
+    """Whether anything prints where the prime tower does, on the same layer; None when no line of the tower is there."""
+    left, front, right, back = box
+    if not (0 <= right - left <= 1000 and 0 <= back - front <= 1000):
+        return None
+    left, front, right, back = left - 2, front - 2, right + 2, back + 2
+    tower, others = [], []  # the lines of this layer that come near the tower
+    seen = own = relative = relative_e = False
+    feature = ""
+    x = y = e = 0.0
+    for m in TOWER_LINE.finditer(gcode):
+        command, text, mode, mark, name = m.groups()
+        if mark:
+            if mark == "CHANGE_LAYER":
+                if meet(tower, others):
+                    return True
+                tower, others = [], []
+            else:
+                own = mark == "WIPE_TOWER_START"
+        elif name is not None:
+            feature = name.strip()
+        elif mode:
+            relative_e = mode == "M83"
+        elif command in ("90", "91"):
+            relative = command == "91"
+        else:
+            words = {k: float(v) for k, v in TOWER_WORD.findall(text)}
+            if command == "92":
+                x, y, e = words.get("X", x), words.get("Y", y), words.get("E", e)
+                continue
+            to_x = x + words.get("X", 0.0) if relative else words.get("X", x)
+            to_y = y + words.get("Y", 0.0) if relative else words.get("Y", y)
+            pushed = words.get("E", 0.0) if relative_e else words.get("E", e) - e
+            if not relative_e:
+                e = words.get("E", e)
+            is_tower = own or feature == "Prime tower"
+            if pushed > 0 and command != "0" and ("X" in words or "Y" in words) and (is_tower or feature not in NOT_OBJECTS):
+                if command != "1" and ("I" in words or "J" in words):
+                    i, j = words.get("I", 0.0), words.get("J", 0.0)
+                    cx, cy, radius = x + i, y + j, math.hypot(i, j)
+                    reach = cx - radius, cy - radius, cx + radius, cy + radius
+                    line = reach, x, y, to_x, to_y, (cx, cy, radius, command == "2")
+                else:
+                    reach = min(x, to_x), min(y, to_y), max(x, to_x), max(y, to_y)
+                    line = reach, x, y, to_x, to_y, None
+                if reach[2] >= left and reach[0] <= right and reach[3] >= front and reach[1] <= back:
+                    seen = seen or is_tower
+                    (tower if is_tower else others).append(line)
+            x, y = to_x, to_y
+    return True if meet(tower, others) else False if seen else None
+
+
+def meet(tower, others):
+    """Whether more than SHARED squares have a line of the [tower] and one of the [others]."""
+    if not tower or not others:
+        return False
+    theirs = set()
+    for line in others:
+        theirs.update(squares_of(*line))
+    # A square's width more: a line may end in the next one.
+    left, right = (f(q[0] for q in theirs) * CELL + LOW + d for f, d in ((min, -CELL), (max, 2 * CELL)))
+    front, back = (f(q[1] for q in theirs) * CELL + LOW + d for f, d in ((min, -CELL), (max, 2 * CELL)))
+    both = set()
+    for line in tower:
+        reach = line[0]
+        if reach[2] >= left and reach[0] <= right and reach[3] >= front and reach[1] <= back:
+            both |= theirs & squares_of(*line)
+            if len(both) > SHARED:
+                return True
+    return False
+
+
+def squares_of(_, x, y, to_x, to_y, arc):
+    """The squares a printed line goes through; [arc]: its centre, its radius and whether it goes clockwise."""
+    if arc is None:
+        steps = min(max(math.ceil(math.hypot(to_x - x, to_y - y) / (CELL / 2)), 1), 100000)
+        points = [(x + (to_x - x) * k / steps, y + (to_y - y) * k / steps) for k in range(steps + 1)]
+    else:
+        cx, cy, radius, clockwise = arc
+        start = math.atan2(y - cy, x - cx)
+        turn = math.atan2(to_y - cy, to_x - cx) - start
+        if clockwise:
+            turn -= 2 * math.pi if turn >= -1e-9 else 0
+        else:
+            turn += 2 * math.pi if turn <= 1e-9 else 0
+        steps = min(max(math.ceil(abs(turn) * radius / (CELL / 2)), 1), 100000)
+        points = [(cx + radius * math.cos(start + turn * k / steps), cy + radius * math.sin(start + turn * k / steps)) for k in range(steps + 1)]
+    return {(math.floor((a - LOW) / CELL), math.floor((b - LOW) / CELL)) for a, b in points}
