@@ -11,7 +11,8 @@ POST /slice?plate=1            body: the .3mf -> the sliced .gcode.3mf (headers 
                                keeping the designer's changed settings, as Bambu Studio's printer switch does
      X-Pandy-Slicer-Settings   optional JSON object of validated global process overrides
 POST /slice?plate=1&upload=1   same, then puts the file on the printer over FTPS and answers JSON
-                               {"path": "cache/<name>.gcode.3mf", "plates": [...], "warnings": [...]}; the printer's
+                               {"path": "cache/<name>.gcode.3mf", "plates": [...], "warnings": [...]}, where the path
+                               is "ftp:///cache/<name>.gcode.3mf" for an X2D or a P2S; the printer's
                                address, serial and access code come in the X-Printer-Ip, X-Printer-Serial and X-Printer-Code headers.
 
 Requests need "Authorization: Bearer <PANDY_SLICER_TOKEN>", except through Home Assistant's ingress, where Home
@@ -543,7 +544,8 @@ def check_safe(sliced: bytes):
             first = g.find("; CHANGE_LAYER")
             head = g[:first if first > 0 else len(g)]
             # Bambu indents some start sequences (every G28 of the X2D's), so leading spaces are allowed.
-            if not (re.search(r"^[ \t]*G28\b", head, re.M) and re.search(r"^[ \t]*(G29|M1002)\b", head, re.M)):
+            # G29.1 only shifts the height and G29.2 only switches the leveling mesh: neither levels the bed.
+            if not (re.search(r"^[ \t]*G28(?![\d.])", head, re.M) and re.search(r"^[ \t]*(G29|M1002)(?![\d.])", head, re.M)):
                 raise RuntimeError("The sliced file lacks the printer's start sequence (homing, bed leveling, purge "
                                    "line), so it isn't safe to print. The profile is missing its printer settings.")
             for m in TEMPERATURE.finditer(g):
@@ -997,10 +999,26 @@ def upload(ip: str, serial: str, code: str, name: str, data: bytes) -> str:
 
 
 def print_path(path: str, printer: str) -> str:
-    """The uploaded file's [path] as the print command for preset [printer] needs it. The X2D's FTP root is its USB drive:
-    it refuses the file:///sdcard/ address Pandy makes from a bare path (error 0500-4002) and takes an ftp:/// one, as
-    Home Assistant's Bambu Lab integration sends. Pandy passes a path with "//" on unchanged."""
-    return f"ftp:///{path}" if printer.startswith("Bambu Lab X2D ") else path
+    """The uploaded file's [path] as the print command for [printer] (its preset or its model) needs it. The FTP root of the
+    X2D and the P2S is their USB drive: they refuse the file:///sdcard/ address Pandy makes from a bare path (error
+    0500-4002) and take an ftp:/// one, as Home Assistant's Bambu Lab integration sends. Pandy passes a path with "//" on
+    unchanged."""
+    return f"ftp:///{path}" if re.match(r"Bambu Lab (X2D|P2S)(?!\S)", printer) else path
+
+
+def sliced_for(sliced: bytes) -> str:
+    """The Bambu printer a [sliced] file is for, from its settings: its model ("Bambu Lab P2S") or, when that isn't
+    named, its preset's name or the system preset a user preset comes from. "" when it doesn't say."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(sliced)) as z:
+            settings = json.loads(z.read("Metadata/project_settings.config"))
+        inherits = settings.get("inherits_group", "")
+        names = (settings.get("printer_model"), settings.get("printer_settings_id"),
+                 # One entry per preset, the printer's last: a list, or in one string with ";" between them.
+                 inherits[-1] if isinstance(inherits, list) and inherits else str(inherits).split(";")[-1])
+    except (zipfile.BadZipFile, KeyError, ValueError, AttributeError):
+        return ""
+    return next((n for n in names if isinstance(n, str) and n.startswith("Bambu Lab ")), "")
 
 
 def safe_name(name: str) -> str:
@@ -1120,7 +1138,7 @@ class Handler(BaseHTTPRequestHandler):
                 # Not 502: Home Assistant's and Cloudflare's proxies replace a 502's body with their own page, which hid this reason.
                 print(f"Couldn't put the file on the printer at {ip}: {type(e).__name__}: {e}")
                 return self._json(424, {"error": f"Couldn't put the file on the printer: {e}"})
-            return self._json(200, {"path": print_path(path, q.get("printer", "")), "name": name, "size": len(sliced), **info})
+            return self._json(200, {"path": print_path(path, q.get("printer") or sliced_for(sliced)), "name": name, "size": len(sliced), **info})
         self._send(200, sliced, "application/octet-stream",
                    {"X-Pandy-Result": result_header(info), "Content-Disposition": content_disposition(name)})
 
