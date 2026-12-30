@@ -33,7 +33,7 @@ class TransportTest(unittest.TestCase):
                 with open(one, "w") as f:
                     f.write(pem)
                 # Expiry is not the point here; -no-CApath and -no-CAstore keep the system's own roots out.
-                done = subprocess.run(["openssl", "verify", "-no_check_time", "-no-CApath", "-no-CAstore", "-CAfile", roots, one],
+                done = subprocess.run(["openssl", "verify", "-check_ss_sig", "-no_check_time", "-no-CApath", "-no-CAstore", "-CAfile", roots, one],
                                       capture_output=True, text=True)
                 self.assertEqual(0, done.returncode, f"{info['subject']}: {done.stdout}{done.stderr}")
 
