@@ -243,6 +243,17 @@ class PresetsTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "has 2 filaments, but 1"):
             server.replace_filaments(cfg, [], self.X1C, [petg])
 
+    def test_new_colours_get_new_purge_volumes(self):
+        self.spool_presets()
+        cfg = {"filament_settings_id": ["a", "b"], "filament_colour": ["#FFFFFF", "#0000FF"]}
+        petg = {"type": "PETG", "id": "GFG02", "color": "#000000"}
+        args, _ = server.replace_filaments(cfg, [], self.X1C, [petg, None])
+        self.assertEqual("--filament-colour=#000000;#0000FF", args[-1])
+        # The designer's volumes stay when no colour changes, or the spool doesn't say its own.
+        for color in ("#FFFFFF", ""):
+            args, _ = server.replace_filaments(cfg, [], self.X1C, [{**petg, "color": color}, None])
+            self.assertFalse([a for a in args if a.startswith("--filament-colour")], color)
+
     def test_the_prime_tower_choice_is_kept_when_filaments_are_loaded(self):
         loaded, two = ["--load-filaments", "a.json;b.json"], {"filament_settings_id": ["a", "b"]}
         for tower in ("1", "0"):
@@ -265,7 +276,7 @@ class PresetsTest(unittest.TestCase):
         self.assertEqual([], server.parse_filaments("[null, null]"))
         self.assertEqual([None, {"type": "PETG", "id": "", "color": "#FFAA00"}], server.parse_filaments('[null, {"type": "PETG", "color": "#ffaa00"}]'))
         for bad in ("{}", "x", "[1]", '[{"id": "GFG99"}]', '[{"type": "../x"}]', '[{"type": "PETG", "color": "red"}]', '[{"type": "PETG", "id": "a/b"}]',
-                    '[{"type": ["PETG"]}]', '[{"type": "PETG", "temp": "1"}]', "[" * 5000, "[" + ",".join(["null"] * 65) + "]", " " * 9000):
+                    '[{"type": ["PETG"]}]', '[{"type": "PETG", "temp": "1"}]', "[" * 5000, "[" + ",".join(["null"] * 33) + "]", " " * 9000):
             with self.assertRaises(ValueError, msg=bad[:40]):
                 server.parse_filaments(bad)
 

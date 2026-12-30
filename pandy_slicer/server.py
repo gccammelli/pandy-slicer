@@ -453,7 +453,7 @@ def parse_filaments(raw: str) -> list:
         entries = json.loads(raw) if len(raw) <= 8192 else None
     except (ValueError, RecursionError):
         entries = None
-    if not isinstance(entries, list) or len(entries) > 64:
+    if not isinstance(entries, list) or len(entries) > 32:  # more and X-Pandy-Result can't list them all
         raise ValueError("filaments must be a list with one entry per project filament")
     checked = []
     for entry in entries:
@@ -502,7 +502,14 @@ def replace_filaments(cfg: dict, args: list, machine: str, wanted: list):
         files[i] = write_filament(preset, spool["color"], f"pandy filament {i + 1}")
         applied.append({**spool, "preset": preset["name"]})
     print(f"Filaments chosen for this print: {[a and a['preset'] for a in applied]}")
-    return [*args, "--load-filaments", ";".join(files)], applied
+    args += ["--load-filaments", ";".join(files)]
+    # Bambu Studio keeps the project's purge volumes unless it is told the colours; new colours need new volumes.
+    before = cfg.get("filament_colour") or []
+    if count > 1 and len(before) == count and all(before):
+        after = [(spool and spool["color"]) or old for spool, old in zip(wanted, before)]
+        if [c[:7].upper() for c in after] != [c[:7].upper() for c in before]:
+            args.append(f"--filament-colour={';'.join(after)}")
+    return args, applied
 
 
 def keep_prime_tower(cfg: dict, args: list) -> list:
