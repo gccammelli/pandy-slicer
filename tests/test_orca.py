@@ -311,6 +311,12 @@ class Disclosed(OrcaCase):
         self.assertEqual(("0.12", "2"), (process["layer_height"], process["wall_loops"]))
         self.assertIn('no "0.12mm Mine" print settings. It uses "0.20mm Standard"', notes[0])
 
+    def test_a_project_that_doesnt_list_its_changes_is_said_to_and_an_empty_list_isnt(self):
+        cfg = self.cfg()
+        del cfg["different_settings_to_system"]
+        self.assertIn("doesn't say which settings", self.prepare(cfg)[2][0])
+        self.assertEqual([], self.prepare(self.cfg())[2])
+
     def test_an_unknown_slicer_is_refused_by_the_slicing_itself(self):
         with self.assertRaisesRegex(RuntimeError, "doesn't have that slicer"):
             server.slice_3mf(project(self.cfg()), 1, engine="prusa")

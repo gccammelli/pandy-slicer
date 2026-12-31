@@ -305,6 +305,8 @@ def prepare(data: bytes, target: str, filament_type: str, filament_color: str, s
     if dropped:
         notes.insert(0, "The designer changed these filament settings for another printer, so they aren't used: "
                         f"{', '.join(sorted(k.replace('_', ' ') for k in dropped))}.")
+    if not bare and not isinstance(cfg.get("different_settings_to_system"), list):
+        notes.insert(0, f"The project doesn't say which settings its designer changed, so {NAME}'s own are used.")
     if model_settings:
         unused |= object_settings(model_settings, cfg, known)
     if unused:
