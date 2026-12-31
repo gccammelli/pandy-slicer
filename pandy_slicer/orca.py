@@ -453,7 +453,9 @@ def slice_project(work: str, data: bytes, plate: int, target: str, filament_type
     load = write_job(work, data, presets, project)
     # --allow-newer-file: projects from a newer Bambu Studio are refused otherwise; their settings aren't used as they are.
     # --arrange 0: OrcaSlicer would move a placed plate's objects, and with that miss that they stand too close.
-    cmd = [ORCA, *load, "--allow-newer-file", "--arrange", "1" if bare else "0", *overrides, "--slice", str(plate),
+    # A plain model's build plate: OrcaSlicer takes it from the file's plate or the command line, not the settings.
+    chosen_plate = [f"--curr-bed-type={project['curr_bed_type']}"] if bare and project.get("curr_bed_type") else []
+    cmd = [ORCA, *load, "--allow-newer-file", "--arrange", "1" if bare else "0", *chosen_plate, *overrides, "--slice", str(plate),
            "--export-3mf", "sliced.gcode.3mf", "--outputdir", out_dir, "--uptodate", os.path.join(work, "model.3mf")]
     env = {**os.environ, "HOME": work, "LC_ALL": "C"}
     p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=work, env=env)

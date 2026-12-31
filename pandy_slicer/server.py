@@ -754,9 +754,24 @@ def bare_model(data: bytes) -> bool:
     return "Metadata/project_settings.config" not in zipfile.ZipFile(io.BytesIO(data)).namelist()
 
 
+def default_plate(data: bytes, target: str) -> str:
+    """The &bed_type= code of [target]'s usual build plate, for a plain model whose plate nobody named: the slicers would
+    take the Cool Plate or the High Temp Plate. "" when the file names one, or the profiles don't say."""
+    z = zipfile.ZipFile(io.BytesIO(data))
+    if "Metadata/model_settings.config" in z.namelist() \
+            and re.search(rb"""key=["'](?:curr_)?bed_type["']""", z.read("Metadata/model_settings.config")):
+        return ""
+    try:
+        with open(os.path.join(BBL, "machine", target.rsplit(" ", 2)[0] + ".json"), encoding="utf-8") as f:
+            usual = json.load(f).get("default_bed_type")
+    except (OSError, ValueError):
+        return ""
+    return next((code for code, label in BED_TYPE_LABELS.items() if label == usual), "")
+
+
 def as_project(data: bytes, bed_type: str = "auto") -> bytes:
     """Gives a bare model empty project settings, so the printer preset chosen with &printer= supplies every setting
-    (process, filament, G-codes), and the build plate chosen with &bed_type= (else the printer's default); without a
+    (process, filament, G-codes), and the build plate chosen with &bed_type= (see [default_plate] without one); without a
     printer preset the result fails [check_safe]."""
     cfg = {"printer_settings_id": "", "print_settings_id": "", "filament_settings_id": []}
     if (bed_type or "").lower() in BED_TYPE_LABELS:
@@ -979,7 +994,7 @@ def slice_3mf(data: bytes, plate: int, target: str = "", bed_type: str = "auto",
     if bare:
         if not target:
             raise RuntimeError("Choose a printer to slice a plain model for")
-        data = as_project(data, bed_type)
+        data = as_project(data, bed_type if (bed_type or "").lower() in BED_TYPE_LABELS else default_plate(data, target))
     work = tempfile.mkdtemp(prefix="pandy-")
     try:
         src = os.path.join(work, "model.3mf")

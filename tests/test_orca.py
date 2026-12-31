@@ -381,6 +381,64 @@ class Copies(OrcaCase):
         self.assertEqual(set(), orca.unprinted_copies(b"<model>"))
 
 
+class PlainModelPlate(OrcaCase):
+    """The build plate of a plain model decides the bed temperature, so both slicers have to be told it."""
+    CODES = server.BED_TYPE_LABELS
+    MODEL = {"3D/3dmodel.model": "<model/>"}
+
+    def model(self, plate_type=None):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as z:
+            for name, text in self.MODEL.items():
+                z.writestr(name, text)
+            if plate_type:
+                z.writestr("Metadata/model_settings.config", '<config><plate><metadata key="plater_id" value="1"/>'
+                           f'<metadata key="bed_type" value="{plate_type}"/></plate></config>')
+        return buffer.getvalue()
+
+    def told(self, engine, bed_type="auto", plate_type=None):
+        """The plate in the settings the slicer is given."""
+        seen = []
+
+        def bambu(data, *args):
+            seen.append(data)
+            raise RuntimeError("stop")
+
+        def orcaslicer(work, data, *args):
+            seen.append(data)
+            raise RuntimeError("stop")
+
+        profiles = os.path.join(self.home, "bambu")
+        os.makedirs(os.path.join(profiles, "machine"), exist_ok=True)
+        with open(os.path.join(profiles, "machine", "Bambu Lab A1.json"), "w") as f:
+            json.dump({"default_bed_type": "Textured PEI Plate"}, f)
+        with patch.object(server, "BBL", profiles), patch.object(server, "conversion", side_effect=bambu), \
+                patch.object(server.orca, "slice_project", side_effect=orcaslicer), patch.object(server.orca, "presets_dir", return_value=""), \
+                self.assertRaisesRegex(RuntimeError, "stop"):
+            server.slice_3mf(self.model(plate_type), 1, target=A1, bed_type=bed_type, engine=engine)
+        return json.loads(zipfile.ZipFile(io.BytesIO(seen[0])).read("Metadata/project_settings.config")).get("curr_bed_type")
+
+    def test_every_chosen_plate_and_the_usual_one_without_a_choice(self):
+        for engine in ("bambu", "orca"):
+            for code, label in self.CODES.items():
+                self.assertEqual(label, self.told(engine, code), (engine, code))
+            self.assertEqual("Textured PEI Plate", self.told(engine), engine)
+            self.assertIsNone(self.told(engine, plate_type="Cool Plate"), engine)  # the file's own plate stands
+
+    def test_orcaslicer_takes_the_plate_on_its_command_line(self):
+        def fake(cmd, **kwargs):
+            self.cmd = cmd
+            raise RuntimeError("stop")
+
+        for label in self.CODES.values():
+            work = os.path.join(self.home, f"work{len(os.listdir(self.home))}")
+            os.makedirs(work)
+            data = project({"curr_bed_type": label, "printer_settings_id": "", "print_settings_id": "", "filament_settings_id": []})
+            with patch.object(orca.subprocess, "run", side_effect=fake), self.assertRaisesRegex(RuntimeError, "stop"):
+                orca.slice_project(work, data, 1, A1, "PLA", "", [], True, [], 5, self.spool)
+            self.assertIn(f"--curr-bed-type={label}", self.cmd)
+
+
 class Refusals(OrcaCase):
     run_orca = Slice.run_orca
 

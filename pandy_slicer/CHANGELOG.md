@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.1
+
+- A plain model is sliced for the build plate you chose with OrcaSlicer too (it used the High Temp Plate).
+- A plain model with no plate chosen is sliced for the printer's usual plate, the Textured PEI Plate, with either slicer.
+  Bambu Studio used the Cool Plate, with a colder bed, and refused PETG.
+
 ## 1.8.0
 
 - OrcaSlicer 2.5.5 is in the add-on next to Bambu Studio, which stays the default. It needs a Pandy version with the slicer
