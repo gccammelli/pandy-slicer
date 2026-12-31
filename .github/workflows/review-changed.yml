@@ -1,0 +1,19 @@
+# Tells the merge gate that something about a pull request changed: a review, a push, a label, a draft, its description or
+# base, or that it was closed. It does nothing itself, because it runs the pull request's own copy, for a fork without any
+# rights. merge-gate.yml, which runs from main, starts when this one has finished and looks everything up again.
+name: Review changed
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, labeled, unlabeled, edited, closed]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions: {}
+
+jobs:
+  noted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: "true"
