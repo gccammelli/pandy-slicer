@@ -517,9 +517,11 @@ def replace_filaments(cfg: dict, args: list, machine: str, wanted: list):
     args += ["--load-filaments", ";".join(files)]
     # Bambu Studio keeps the project's purge volumes unless it is told the colours. They are the designer's for those very
     # filaments: another colour, or a spool that isn't surely the same filament, needs new ones.
+    # A colour the project leaves empty may come from the chosen spool: Bambu Studio needs one for every filament.
     before = cfg.get("filament_colour") or []
-    if count > 1 and len(before) == count and all(before):
-        after = [(spool and spool["color"]) or old for spool, old in zip(wanted, before)]
+    before = [before[i] if i < len(before) else "" for i in range(count)]
+    after = [(spool and spool["color"]) or old for spool, old in zip(wanted, before)]
+    if count > 1 and all(after):
         if [c[:7].upper() for c in after] != [c[:7].upper() for c in before] \
                 or any(spool and not same_filament(cfg, i, spool) for i, spool in enumerate(wanted)):
             args.append(f"--filament-colour={';'.join(after)}")

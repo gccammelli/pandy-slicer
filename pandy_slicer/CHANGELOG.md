@@ -6,6 +6,7 @@
   volumes: the other filaments were handed to Bambu Studio without their IDs, which gave far too little purge.
 - A project in one filament keeps its prime tower when it is converted or gets another spool, which matters for a smooth
   time-lapse.
+- The purge volumes are also calculated again when the chosen spool fills a colour that the project left empty.
 
 ## 1.7.0
 

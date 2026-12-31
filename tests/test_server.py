@@ -287,6 +287,12 @@ class PresetsTest(unittest.TestCase):
             return [a for a in args if a.startswith("--filament-colour")]
 
         self.assertEqual(["--filament-colour=#000000;#0000FF"], told({**same, "color": "#000000"}))
+        # A colour the project leaves empty: the chosen spool fills it, and nothing is said while one is still missing.
+        cfg["filament_colour"] = ["", "#0000FF"]
+        self.assertEqual(["--filament-colour=#FFFFFF;#0000FF"], told(same))
+        cfg["filament_colour"] = ["#FFFFFF", ""]
+        self.assertEqual([], told({**same, "color": "#000000"}))
+        cfg["filament_colour"] = ["#FFFFFF", "#0000FF"]
         # The designer's volumes stay for the very same filament in the same colour, or without a colour of its own.
         for color in ("#FFFFFF", ""):
             self.assertEqual([], told({**same, "color": color}), color)
