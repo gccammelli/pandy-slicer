@@ -5,7 +5,7 @@ a Bambu Lab printer in LAN-only mode (where Bambu's cloud slicing isn't availabl
 
 ## Set up
 
-1. Start the add-on. The first start builds it, which downloads Bambu Studio (about 220 MB): give it a few minutes.
+1. Start the add-on. The first start builds it, which downloads Bambu Studio and OrcaSlicer (about 420 MB): give it a few minutes.
 2. That's it. Pandy (with this Home Assistant added) reaches the add-on through Home Assistant: no address, port or
    token to enter. In Pandy, **Me › Settings › Slicer for MakerWorld prints › Check the add-on** confirms it answers.
    Pandy's Home Assistant user must be an administrator.
@@ -24,6 +24,12 @@ Bambu Studio's command line would print some parts of other programs' projects a
 PrusaSlicer's negative parts, modifiers, support blockers and support enforcers, and such parts of an object with several
 copies in a file that neither Bambu Studio nor OrcaSlicer wrote. The add-on refuses a plate that has any.
 Slice it on a computer with the program it was made in.
+
+## OrcaSlicer
+
+A Pandy version with the slicer choice can slice with OrcaSlicer instead. It uses OrcaSlicer's own settings plus the
+changes the model's designer made, asks before printing when it has no setting for one of those, and refuses what it
+can't do as asked. It has no settings for the H3C and P3C.
 
 ## Configuration
 
