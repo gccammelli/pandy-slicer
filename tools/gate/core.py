@@ -194,7 +194,8 @@ def check_runs(repo: str, commit: str) -> list:
 
 
 def ci_problems(checks: list, names, head: str) -> list:
-    """The repository's own workflows on this commit. The newest run of each counts; one that was skipped proves nothing."""
+    """The repository's own workflows on this commit. The newest run of each counts; one that was skipped proves nothing.
+    GitHub tests a pull request merged into main, but files the checks under the pull request's own newest commit."""
     problems = []
     for name in names:
         runs = [c for c in checks if c["name"] == name and c["app"]["id"] == ACTIONS_APP and c["head_sha"] == head]
@@ -292,7 +293,7 @@ def main(rules) -> int:
         return 0
     try:
         head, need, problems = evaluate(rules, repo, number)
-    except (Refused, KeyError, TypeError, AttributeError, ValueError, IndexError) as e:
+    except Exception as e:  # noqa: BLE001 - whatever it is, such as a pull request's file that can't be parsed, the verdict is no
         head, need, problems = api(f"repos/{repo}/pulls/{number}")["head"]["sha"], None, [str(e) or type(e).__name__]
     lines = [f"Commit {head}", f"Needs: {json.dumps(need)}", *(f"- {p}" for p in problems)] + ([] if problems else ["May merge."])
     print("\n".join(lines))

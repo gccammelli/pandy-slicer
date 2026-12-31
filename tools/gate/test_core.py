@@ -143,7 +143,7 @@ class VerdictTest(unittest.TestCase):
 
     def test_anything_missing_or_unreadable_is_a_failure(self):
         self.assertEqual({"state": "failure", "context": "merge-gate", "description": "2 missing: a", "target_url": "u"}, self.run_main(outcome=(HEAD, {}, ["a", "b"]))[0])
-        for error in (core.Refused("no"), KeyError("x"), TypeError(), AttributeError(), ValueError(), IndexError()):
+        for error in (core.Refused("no"), KeyError("x"), TypeError(), AttributeError(), ValueError(), IndexError(), SyntaxError("x"), core.tokenize.TokenError("x"), RecursionError()):
             self.assertEqual(["failure"], [p["state"] for p in self.run_main(outcome=error)])
 
     def test_the_same_verdict_is_not_posted_twice(self):

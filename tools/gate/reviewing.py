@@ -39,7 +39,8 @@ Generated files changed but left out of the diff: {omitted}.
 End with exactly one line, starting with VERDICT-{nonce} followed by a JSON object on that same line:
 VERDICT-{nonce} {{"findings": [{{"file": "path", "problem": "one sentence", "must_fix": true}}]}}
 must_fix is true for anything that should be fixed before merging. With no findings, give an empty list."""
-# The free models have a small allowance: this asks them to be quick, and STEPS makes OpenCode take their tools away in the end.
+# Models that a repository offers besides MODELS can have a small allowance: this asks them to be quick, and STEPS makes OpenCode
+# take their tools away in the end. MODELS run as long as they need.
 HURRY = """Your number of steps is limited: work from the diff, read or search all the files you need together in one or two steps, and
 give the verdict within ten steps. Give it as well when you are told that your steps are used up or asked for a summary.
 """
