@@ -7,6 +7,14 @@
   OrcaSlicer has no setting for is listed as a warning, and a print it can't do as asked is refused, never handed to the
   other slicer. It has no settings for the H3C and P3C.
 
+## 1.7.1
+
+- A project converted for another printer, with a spool chosen for only some of its filaments, now gets the right purge
+  volumes: the other filaments were handed to Bambu Studio without their IDs, which gave far too little purge.
+- A project in one filament keeps its prime tower when it is converted or gets another spool, which matters for a smooth
+  time-lapse.
+- The purge volumes are also calculated again when the chosen spool fills a colour that the project left empty.
+
 ## 1.7.0
 
 - A project can be printed in another material than its designer chose: with a Pandy version that sends the loaded spools,

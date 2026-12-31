@@ -517,6 +517,11 @@ def replace_filaments(cfg: dict, args: list, machine: str, wanted: list):
     for i, spool in enumerate(wanted):
         if spool is None:
             applied.append(None)
+            if files[i]:
+                # A converted filament is loaded from Bambu's file, which only names its parent. Bambu Studio wouldn't see
+                # its filament ID there, which the purge volumes go by, so it is written out in full.
+                kept = resolved_filament(filament_presets(), os.path.basename(files[i]).removesuffix(".json"))
+                files[i] = write_filament(kept, "", f"pandy kept filament {i + 1}") if kept else files[i]
             continue
         preset = spool_preset(machine, spool["type"], spool["id"])
         files[i] = write_filament(preset, spool["color"], f"pandy filament {i + 1}")
@@ -525,9 +530,11 @@ def replace_filaments(cfg: dict, args: list, machine: str, wanted: list):
     args += ["--load-filaments", ";".join(files)]
     # Bambu Studio keeps the project's purge volumes unless it is told the colours. They are the designer's for those very
     # filaments: another colour, or a spool that isn't surely the same filament, needs new ones.
+    # A colour the project leaves empty may come from the chosen spool: Bambu Studio needs one for every filament.
     before = cfg.get("filament_colour") or []
-    if count > 1 and len(before) == count and all(before):
-        after = [(spool and spool["color"]) or old for spool, old in zip(wanted, before)]
+    before = [before[i] if i < len(before) else "" for i in range(count)]
+    after = [(spool and spool["color"]) or old for spool, old in zip(wanted, before)]
+    if count > 1 and all(after):
         if [c[:7].upper() for c in after] != [c[:7].upper() for c in before] \
                 or any(spool and not same_filament(cfg, i, spool) for i, spool in enumerate(wanted)):
             args.append(f"--filament-colour={';'.join(after)}")
@@ -536,10 +543,9 @@ def replace_filaments(cfg: dict, args: list, machine: str, wanted: list):
 
 def keep_prime_tower(cfg: dict, args: list) -> list:
     """[args] that also tell Bambu Studio the project's prime tower choice when they load filaments: converted or replaced
-    ones otherwise switch the tower off."""
+    ones otherwise switch the tower off. One filament has a tower too, for a smooth time-lapse."""
     tower = cfg.get("enable_prime_tower")
-    several = len(cfg.get("filament_settings_id") or []) > 1
-    return [*args, f"--enable-prime-tower={tower}"] if "--load-filaments" in args and several and tower in ("0", "1") else args
+    return [*args, f"--enable-prime-tower={tower}"] if "--load-filaments" in args and tower in ("0", "1") else args
 
 
 def check_applied_filaments(sliced: bytes, applied: list):
