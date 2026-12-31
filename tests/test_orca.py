@@ -425,6 +425,22 @@ class PlainModelPlate(OrcaCase):
             self.assertEqual("Textured PEI Plate", self.told(engine), engine)
             self.assertIsNone(self.told(engine, plate_type="Cool Plate"), engine)  # the file's own plate stands
 
+    def test_the_printer_name_cannot_reach_other_files_and_only_the_sliced_plate_counts(self):
+        profiles = os.path.join(self.home, "bambu")
+        for name, body in (("machine/A.json", "[1]"), ("elsewhere.json", '{"default_bed_type": "Textured PEI Plate"}'),
+                           ("machine/B.json", '{"default_bed_type": "Textured PEI Plate"}')):
+            self.write(os.path.join("bambu", name), body)
+        two = io.BytesIO()
+        with zipfile.ZipFile(two, "w") as z:
+            z.writestr("Metadata/model_settings.config", '<config><plate><metadata key="plater_id" value="1"/></plate><plate>'
+                       '<metadata key="plater_id" value="2"/><metadata key="bed_type" value="Cool Plate"/></plate></config>')
+        with patch.object(server, "BBL", profiles):
+            self.assertEqual("", server.default_plate(self.model(), 1, "../elsewhere 0.4 nozzle"))
+            self.assertEqual("", server.default_plate(self.model(), 1, "A 0.4 nozzle"))
+            self.assertEqual("textured_plate", server.default_plate(two.getvalue(), 1, "B 0.4 nozzle"))
+            for plate_number in (0, 2):
+                self.assertEqual("", server.default_plate(two.getvalue(), plate_number, "B 0.4 nozzle"))
+
     def test_orcaslicer_takes_the_plate_on_its_command_line(self):
         def fake(cmd, **kwargs):
             self.cmd = cmd

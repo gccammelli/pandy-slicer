@@ -754,18 +754,24 @@ def bare_model(data: bytes) -> bool:
     return "Metadata/project_settings.config" not in zipfile.ZipFile(io.BytesIO(data)).namelist()
 
 
-def default_plate(data: bytes, target: str) -> str:
+def default_plate(data: bytes, plate: int, target: str) -> str:
     """The &bed_type= code of [target]'s usual build plate, for a plain model whose plate nobody named: the slicers would
-    take the Cool Plate or the High Temp Plate. "" when the file names one, or the profiles don't say."""
+    take the Cool Plate or the High Temp Plate. "" when the file names one for [plate] (0: any), or the profiles don't say."""
     z = zipfile.ZipFile(io.BytesIO(data))
-    if "Metadata/model_settings.config" in z.namelist() \
-            and re.search(rb"""key=["'](?:curr_)?bed_type["']""", z.read("Metadata/model_settings.config")):
+    if "Metadata/model_settings.config" in z.namelist():
+        for block in re.findall(rb"<plate\b[^>]*>.*?</plate>", z.read("Metadata/model_settings.config"), re.DOTALL):
+            number = re.search(rb"""<metadata\b(?=[^>]*\bkey=["']plater_id["'])(?=[^>]*\bvalue=["'](\d+)["'])""", block)
+            if (plate == 0 or number and int(number[1]) == plate) and re.search(rb"""key=["'](?:curr_)?bed_type["']""", block):
+                return ""
+    path = preset_path(os.path.join(BBL, "machine"), target.rsplit(" ", 2)[0])  # the name is the request's
+    if not path:
         return ""
     try:
-        with open(os.path.join(BBL, "machine", target.rsplit(" ", 2)[0] + ".json"), encoding="utf-8") as f:
-            usual = json.load(f).get("default_bed_type")
+        with open(path, encoding="utf-8") as f:
+            profile = json.load(f)
     except (OSError, ValueError):
         return ""
+    usual = profile.get("default_bed_type") if isinstance(profile, dict) else None
     return next((code for code, label in BED_TYPE_LABELS.items() if label == usual), "")
 
 
@@ -994,7 +1000,7 @@ def slice_3mf(data: bytes, plate: int, target: str = "", bed_type: str = "auto",
     if bare:
         if not target:
             raise RuntimeError("Choose a printer to slice a plain model for")
-        data = as_project(data, bed_type if (bed_type or "").lower() in BED_TYPE_LABELS else default_plate(data, target))
+        data = as_project(data, bed_type if (bed_type or "").lower() in BED_TYPE_LABELS else default_plate(data, plate, target))
     work = tempfile.mkdtemp(prefix="pandy-")
     try:
         src = os.path.join(work, "model.3mf")

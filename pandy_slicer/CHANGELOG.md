@@ -2,7 +2,8 @@
 
 ## 1.8.1
 
-- A plain model is sliced for the build plate you chose with OrcaSlicer too (it used the High Temp Plate).
+- A plain model is sliced for the build plate you chose with OrcaSlicer too (it used the High Temp
+  Plate, or on the X1 series the Cool Plate).
 - A plain model with no plate chosen is sliced for the printer's usual plate, the Textured PEI Plate, with either slicer.
   Bambu Studio used the Cool Plate, with a colder bed, and refused PETG.
 
