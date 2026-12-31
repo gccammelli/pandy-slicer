@@ -1,9 +1,11 @@
 """OrcaSlicer's job preparation and checks, with a stand-in for its presets and command line."""
+import http.client
 import io
 import json
 import os
 import sys
 import tempfile
+import threading
 import types
 import unittest
 import zipfile
@@ -167,7 +169,7 @@ class Slice(OrcaCase):
             out = cmd[cmd.index("--outputdir") + 1]
             os.makedirs(out)
             with open(os.path.join(out, "result.json"), "w") as f:
-                json.dump({"return_code": code, "warnings": list(warnings), "error_string": "Bad" if code else "Success.",
+                json.dump({"return_code": code, "warnings": None if warnings is None else list(warnings), "error_string": "Bad" if code else "Success.",
                            "sliced_plates": [{"warning_message": "floating"}]}, f)
             if not code:
                 with zipfile.ZipFile(os.path.join(out, "sliced.gcode.3mf"), "w") as z:
@@ -215,6 +217,104 @@ class Slice(OrcaCase):
             with patch.object(orca, "ORCA", "/nowhere/AppRun"):
                 self.assertEqual(["bambu"], [e["id"] for e in server.engines()])
 
+
+class Corners(OrcaCase):
+    def test_presets_inherit_and_include_and_values_are_translated(self):
+        self.preset("process", "base", {"a": "1", "b": "1"})
+        self.preset("process", "extra", {"b": "2"})
+        self.preset("process", "child", {"inherits": "base", "include": ["extra"], "c": "3"})
+        found = orca.resolve(orca.preset_index("process"), "child")
+        self.assertEqual(("1", "2", "3"), (found["a"], found["b"], found["c"]))
+        self.assertEqual("rectilinear", orca.translated("sparse_infill_pattern", "zig-zag"))
+        self.assertEqual(7, orca.translated("sparse_infill_pattern", 7))
+
+    def test_process_settings_come_from_the_same_name_on_the_target_or_not_at_all(self):
+        self.preset("process", "0.16mm Fine @BBL X1C", {})
+        processes = orca.preset_index("process")
+        machine = {"name": P1S, "default_print_profile": "0.20mm Standard @BBL X1C"}
+        self.assertEqual("0.16mm Fine @BBL X1C", orca.process_preset({"print_settings_id": "0.16mm Fine @BBL A1"}, machine, processes)[0])
+        with self.assertRaisesRegex(RuntimeError, "no print settings"):
+            orca.process_preset({}, {"name": P1S}, processes)
+
+    def test_plate_lists_and_project_settings_that_cant_be_read(self):
+        self.assertEqual({}, orca.plate_objects(b"<config>", 1))
+        self.assertEqual({}, orca.plate_objects(plate(2).encode(), 2))
+        with self.assertRaisesRegex(RuntimeError, "Couldn't read"):
+            orca.prepare(project([]), "", "", "", [], False, self.spool)
+
+    def test_a_changed_filament_setting_orcaslicer_lacks_is_named(self):
+        notes = self.prepare(self.cfg(only_bambu=["1"], different_settings_to_system=["", "only_bambu", ""]))[2]
+        self.assertIn("only bambu", notes[0])
+
+    def test_a_plain_model_takes_the_material_asked_for_or_pla(self):
+        cfg = {"printer_settings_id": A1}
+        for kind, expected in (("", PLA), ("PETG", PETG), ("PLA", PLA)):
+            (_, _, filaments), _, _, _, _ = orca.prepare(project(cfg), "", kind, "#112233", [], True, self.spool)
+            self.assertEqual((expected, ["#112233"]), (filaments[0]["inherits"], filaments[0]["filament_colour"]))
+
+    def test_printer_id_and_left_out_check_leave_what_they_cant_tell_alone(self):
+        sliced = project({})
+        self.assertEqual(sliced, orca.fill_printer_id(sliced, "Bambu Lab P1S"))
+        orca.check_nothing_left_out(sliced, {1: 2})
+
+
+class Refusals(OrcaCase):
+    run_orca = Slice.run_orca
+
+    def test_a_result_that_doesnt_say_what_it_replaced_is_refused(self):
+        with self.assertRaisesRegex(RuntimeError, "didn't say"):
+            self.run_orca(warnings=None)
+
+
+class Http(unittest.TestCase):
+    def setUp(self):
+        self.http = server.Server(("127.0.0.1", 0), server.Handler)
+        thread = threading.Thread(target=self.http.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(self.http.server_close)
+        self.addCleanup(self.http.shutdown)
+        patcher = patch.multiple(server, TOKEN="test", VERSION="1.2.3", create=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def request(self, method, path, body=None):
+        conn = http.client.HTTPConnection(*self.http.server_address, timeout=5)
+        self.addCleanup(conn.close)
+        conn.request(method, path, body=body, headers={"Authorization": "Bearer test"})
+        response = conn.getresponse()
+        return response.status, json.loads(response.read() or "{}") if response.getheader("Content-Type", "").startswith("application/json") else {}
+
+    def test_health_lists_both_and_a_missing_slicer_is_refused_without_slicing(self):
+        with patch.object(orca, "version", return_value="2.5.5"), patch.object(server, "slice_3mf", return_value=(b"x", {})) as slicing:
+            self.assertEqual(["bambu", "orca"], [e["id"] for e in self.request("GET", "/health")[1]["engines"]])
+            self.assertEqual(400, self.request("POST", "/slice?engine=prusa", b"PKx")[0])
+            slicing.assert_not_called()
+            self.assertEqual(200, self.request("POST", "/slice?engine=orca", b"PKx")[0])
+            self.assertEqual("orca", slicing.call_args.kwargs["engine"])
+        with patch.object(orca, "version", return_value=""), patch.object(server, "slice_3mf") as slicing:
+            self.assertEqual(400, self.request("POST", "/slice?engine=orca", b"PKx")[0])
+            slicing.assert_not_called()
+
+
+class BambuStaysTheSame(unittest.TestCase):
+    def test_chosen_spools_still_reach_bambu_studio_and_are_reported(self):
+        cfg = {"printer_settings_id": A1, "filament_settings_id": [PLA]}
+        applied = [{"type": "PETG", "id": "", "color": "", "preset": PETG}]
+
+        def fake(cmd, **kwargs):
+            out = cmd[cmd.index("--outputdir") + 1]
+            with open(os.path.join(out, "sliced.gcode.3mf"), "wb") as f:
+                f.write(project({}))
+            return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with patch.object(server.subprocess, "run", side_effect=fake), patch.object(server, "heal", side_effect=lambda d: d), \
+                patch.object(server, "conversion", return_value=([], "")), patch.object(server, "check_safe"), \
+                patch.object(server, "replace_filaments", return_value=(["--x"], applied)) as replaced, \
+                patch.object(server, "check_applied_filaments"), patch.object(server, "summary", return_value={}):
+            _, info = server.slice_3mf(project(cfg), 1, target=A1, filaments=[{"type": "PETG", "id": "", "color": ""}])
+        replaced.assert_called_once()
+        self.assertEqual((applied, "bambu"), (info["applied_filaments"], info["engine"]))
 
 if __name__ == "__main__":
     unittest.main()
