@@ -2,6 +2,10 @@
 
 ## 1.7.0
 
+- OrcaSlicer 2.5.5 is in the add-on next to Bambu Studio, which stays the default. It needs a Pandy version with the slicer
+  choice. A project made for Bambu Studio is sliced with OrcaSlicer's own settings plus the designer's changes; what
+  OrcaSlicer has no setting for is listed as a warning, and a print it can't do as asked is refused, never handed to the
+  other slicer. It has no settings for the H3C and P3C.
 - A project can be printed in another material than its designer chose: with a Pandy version that sends the loaded spools,
   each filament that differs is sliced with Bambu Studio's own settings for that spool and printer (temperatures, cooling,
   flow and speed limits). The settings of the designer's filament were always used before.
