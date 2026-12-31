@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.0
+
+- OrcaSlicer 2.5.5 is in the add-on next to Bambu Studio, which stays the default. It needs a Pandy version with the slicer
+  choice. A project made for Bambu Studio is sliced with OrcaSlicer's own settings plus the designer's changes; what
+  OrcaSlicer has no setting for is listed as a warning, and a print it can't do as asked is refused, never handed to the
+  other slicer. It has no settings for the H3C and P3C.
+
 ## 1.7.1
 
 - A project converted for another printer, with a spool chosen for only some of its filaments, now gets the right purge

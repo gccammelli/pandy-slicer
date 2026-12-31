@@ -1,6 +1,6 @@
-"""Pandy Slicer: slices 3MF projects (MakerWorld print profiles) with Bambu Studio's command line, for Pandy.
+"""Pandy Slicer: slices 3MF projects (MakerWorld print profiles) with Bambu Studio's or OrcaSlicer's command line, for Pandy.
 
-GET  /health                   -> {"ok": true, "version": "..."}
+GET  /health                   -> {"ok": true, "version": "..."}; with OrcaSlicer also "engines": [{"id", "name", "version"}]
 GET  /settings                 -> supported advanced process settings; "filaments": true when /slice takes them
 POST /slice?plate=1            body: the .3mf -> the sliced .gcode.3mf (headers X-Pandy-Result: JSON summary, whose
                                "warnings" lists what Bambu Studio warned about the plate, such as floating regions)
@@ -11,6 +11,7 @@ POST /slice?plate=1            body: the .3mf -> the sliced .gcode.3mf (headers 
                                per project filament, null to keep it: [null,{"type":"PETG","id":"GFG99","color":"#FFFFFF"}].
                                Those are sliced with Bambu's own preset for that filament and printer, never with the
                                designer's; "applied_filaments" in the result names the presets used
+     &engine=orca              slices with OrcaSlicer (orca.py) instead of Bambu Studio; "engine" in the result says which did
      &printer=<preset>         re-targets the project to that Bambu printer preset first ("Bambu Lab X1 Carbon 0.4 nozzle"),
                                keeping the designer's changed settings, as Bambu Studio's printer switch does
      X-Pandy-Slicer-Settings   optional JSON object of validated global process overrides
@@ -25,6 +26,7 @@ ingress, so the printer's access code never crosses the network in plain HTTP. O
 Standard library only.
 """
 import ftplib
+import functools
 import glob
 import hmac
 import html
@@ -49,7 +51,8 @@ from itertools import chain
 from urllib.parse import parse_qs, quote, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import sequence  # noqa: E402  (next to this file, in the image and in the repository)
+import orca  # noqa: E402  (next to this file, in the image and in the repository)
+import sequence  # noqa: E402
 
 # Home Assistant's ingress proxy: the only client with this address, and it lets through only signed-in users.
 INGRESS_PROXY = "172.30.32.2"
@@ -224,7 +227,15 @@ def check_applied_settings(data, settings):
             if not matches:
                 raise ValueError(key)
     except (KeyError, ValueError, TypeError, zipfile.BadZipFile):
-        raise RuntimeError("Bambu Studio did not apply all the requested slicer settings") from None
+        raise RuntimeError("The slicer did not apply all the requested settings") from None
+
+
+def engines() -> list:
+    """The installed slicers, the default first."""
+    found = [{"id": "bambu", "name": "Bambu Studio", "version": VERSION}]
+    if orca.version():
+        found.append({"id": "orca", "name": orca.NAME, "version": orca.version()})
+    return found
 
 
 def version():
@@ -367,10 +378,12 @@ def complete_project_settings(cfg: dict) -> dict:
     return merged
 
 
-def filament_presets() -> dict:
-    """Bambu Studio's filament presets by name, as they are in its folders (some brands and the P1P have their own)."""
+def filament_presets(folder: str = "") -> dict:
+    """The filament presets by name in [folder] (Bambu Studio's own unless given), as they are in its folders (some brands and
+    the P1P have their own)."""
     presets = {}
-    for path in glob.glob(os.path.join(glob.escape(os.path.join(BBL, "filament")), "**", "*.json"), recursive=True):
+    folder = folder or os.path.join(BBL, "filament")
+    for path in glob.glob(os.path.join(glob.escape(folder), "**", "*.json"), recursive=True):
         name = os.path.basename(path)[:-5]
         if name.startswith("pandy "):
             continue  # written here for an earlier slice
@@ -401,11 +414,11 @@ def alike(a: str, b: str) -> bool:
     return a.strip().upper().removesuffix("-S") == b.strip().upper().removesuffix("-S")
 
 
-def spool_preset(machine: str, kind: str, filament_id: str = "") -> dict:
+def spool_preset(machine: str, kind: str, filament_id: str = "", folder: str = "", slicer: str = "Bambu Studio") -> dict:
     """The preset for a loaded spool on the printer [machine], its inherited values merged in: the very filament the
     printer names ([filament_id], "GFG99") unless it is one of another material, else the generic one of its material [kind]
     ("PETG"), else Bambu's. Raises when there is none: another material's temperatures must never stand in for it."""
-    presets = filament_presets()
+    presets = filament_presets(folder)
     offered = [resolved_filament(presets, name) for name in sorted(presets)
                if presets[name].get("instantiation") == "true" and machine in (presets[name].get("compatible_printers") or [])]
     if filament_id:
@@ -419,7 +432,7 @@ def spool_preset(machine: str, kind: str, filament_id: str = "") -> dict:
                 return preset
     if same:
         return next((p for p in same if p["name"].startswith("Generic ")), same[0])
-    raise RuntimeError(f"Bambu Studio has no {kind} settings for the {machine}")
+    raise RuntimeError(f"{slicer} has no {kind} settings for the {machine}")
 
 
 def write_filament(preset: dict, color: str, name: str) -> str:
@@ -536,7 +549,7 @@ def keep_prime_tower(cfg: dict, args: list) -> list:
 
 
 def check_applied_filaments(sliced: bytes, applied: list):
-    """Raises unless Bambu Studio really sliced with every replaced filament's preset."""
+    """Raises unless the slicer really sliced with every replaced filament's preset."""
     if not any(applied):
         return
     try:
@@ -546,7 +559,7 @@ def check_applied_filaments(sliced: bytes, applied: list):
         used = None
     if not isinstance(used, list) or len(used) != len(applied) \
             or any(a and used[i] != f"pandy filament {i + 1}" for i, a in enumerate(applied)):
-        raise RuntimeError("Bambu Studio didn't use the chosen filament's settings")
+        raise RuntimeError("The slicer didn't use the chosen filament's settings")
 
 
 def conversion(data: bytes, target: str, filament_type: str = "", filament_color: str = ""):
@@ -700,7 +713,7 @@ def check_safe(sliced: bytes):
     printed where the prime tower prints."""
     z = zipfile.ZipFile(io.BytesIO(sliced))
     if not any(re.fullmatch(r"Metadata/plate_\d+\.gcode", n) for n in z.namelist()):
-        raise RuntimeError("Bambu Studio returned a file without a sliced plate, so there is nothing to print")
+        raise RuntimeError("The slicer returned a file without a sliced plate, so there is nothing to print")
     for n in z.namelist():
         if re.fullmatch(r"Metadata/plate_\d+\.gcode", n):
             g = z.read(n).decode(errors="replace")
@@ -795,7 +808,7 @@ def result_header(info: dict) -> str:
     left out first, but one stays: before that goes, the summary is cut to the first plate and the applied settings."""
     found = info.get("warnings") or []
     whole = {k: v for k, v in info.items() if k != "warnings"}
-    short = {"plates": info.get("plates", [])[:1], **{k: v for k, v in whole.items() if k in ("applied_settings", "applied_filaments")}}
+    short = {"plates": info.get("plates", [])[:1], **{k: v for k, v in whole.items() if k in ("engine", "applied_settings", "applied_filaments")}}
     for fewest in (min(1, len(found)), 0):
         for kept_info in (whole, short):
             for count in range(len(found), fewest - 1, -1):
@@ -954,8 +967,11 @@ def check_parts(data: bytes, plate: int):
                            "Slice it on a computer with the program it was made in.")
 
 
-def slice_3mf(data: bytes, plate: int, target: str = "", bed_type: str = "auto", filament_type: str = "", filament_color: str = "", settings=None, filaments=None):
-    """Slices one plate (0 = all) and returns (sliced 3mf bytes, summary dict). Raises RuntimeError with Bambu's message."""
+def slice_3mf(data: bytes, plate: int, target: str = "", bed_type: str = "auto", filament_type: str = "", filament_color: str = "", settings=None, filaments=None, engine: str = "bambu"):
+    """Slices one plate (0 = all) with [engine] ("bambu" or "orca") and returns (sliced 3mf bytes, summary dict). Raises
+    RuntimeError with the slicer's message."""
+    if engine not in ("bambu", "orca"):
+        raise RuntimeError("This Pandy Slicer doesn't have that slicer")
     settings = parse_settings(json.dumps(settings)) if settings else {}
     check_zip(data)
     check_parts(data, plate)
@@ -972,34 +988,40 @@ def slice_3mf(data: bytes, plate: int, target: str = "", bed_type: str = "auto",
         source = set_bed_type(data, plate, bed_type)
         check_setting_scope(source, settings, target)
         healed = heal(source)
-        with open(src, "wb") as f:
-            f.write(healed)
-        out = os.path.join(out_dir, "sliced.gcode.3mf")
-        # --export-3mf takes a bare name: Bambu Studio puts it in --outputdir.
-        extra, converted_from = conversion(healed, target, filament_type, filament_color)
-        applied_filaments = []
+        overrides = [f"--{key.replace('_', '-')}={value}{'%' if SETTINGS_BY_KEY[key].get('unit') == '%' else ''}" for key, value in settings.items()]
         if filaments and bare:
             raise RuntimeError("A plain model has no filaments to replace; send its filament_type instead")
-        if filaments or "--load-filaments" in extra:
-            cfg = json.loads(zipfile.ZipFile(io.BytesIO(healed)).read("Metadata/project_settings.config"))
-            if filaments:
-                extra, applied_filaments = replace_filaments(cfg, extra, target or system_printer(cfg), filaments)
-            extra = keep_prime_tower(cfg, extra)
-        overrides = [f"--{key.replace('_', '-')}={value}{'%' if SETTINGS_BY_KEY[key].get('unit') == '%' else ''}" for key, value in settings.items()]
-        cmd = [BAMBU, *WARNING_LOG_ARGS, *extra, *overrides, *(["--arrange", "1"] if bare else []), "--slice", str(plate), "--export-3mf", "sliced.gcode.3mf", "--outputdir", out_dir, "--uptodate", src]
-        # The log quotes object names from the project, so it can hold anything: a byte that isn't UTF-8 mustn't fail the slice.
-        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=SLICE_TIMEOUT, cwd=work)
-        result = {}
-        rj = os.path.join(out_dir, "result.json")
-        if os.path.exists(rj):
-            with open(rj) as f:
-                result = json.load(f)
-        if not os.path.exists(out) or result.get("return_code", p.returncode) not in (0, None):
-            lines = (p.stderr or p.stdout or "").strip().splitlines()
-            msg = result.get("error_string") or ([line for line in lines if not WARNING_LINE.match(line)] or lines)[-5:]
-            raise RuntimeError(f"Bambu Studio couldn't slice it: {msg}")
-        with open(out, "rb") as f:
-            sliced = f.read()
+        if engine == "orca":
+            spool = functools.partial(spool_preset, folder=os.path.join(orca.presets_dir(), "filament"), slicer=orca.NAME)
+            sliced, result, warnings, applied_filaments, converted_from = orca.slice_project(
+                work, healed, plate, target, filament_type, filament_color, filaments, bare, overrides, SLICE_TIMEOUT, spool)
+        else:
+            with open(src, "wb") as f:
+                f.write(healed)
+            out = os.path.join(out_dir, "sliced.gcode.3mf")
+            # --export-3mf takes a bare name: Bambu Studio puts it in --outputdir.
+            extra, converted_from = conversion(healed, target, filament_type, filament_color)
+            applied_filaments = []
+            if filaments or "--load-filaments" in extra:
+                cfg = json.loads(zipfile.ZipFile(io.BytesIO(healed)).read("Metadata/project_settings.config"))
+                if filaments:
+                    extra, applied_filaments = replace_filaments(cfg, extra, target or system_printer(cfg), filaments)
+                extra = keep_prime_tower(cfg, extra)
+            cmd = [BAMBU, *WARNING_LOG_ARGS, *extra, *overrides, *(["--arrange", "1"] if bare else []), "--slice", str(plate), "--export-3mf", "sliced.gcode.3mf", "--outputdir", out_dir, "--uptodate", src]
+            # The log quotes object names from the project, so it can hold anything: a byte that isn't UTF-8 mustn't fail the slice.
+            p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=SLICE_TIMEOUT, cwd=work)
+            result = {}
+            rj = os.path.join(out_dir, "result.json")
+            if os.path.exists(rj):
+                with open(rj) as f:
+                    result = json.load(f)
+            if not os.path.exists(out) or result.get("return_code", p.returncode) not in (0, None):
+                lines = (p.stderr or p.stdout or "").strip().splitlines()
+                msg = result.get("error_string") or ([line for line in lines if not WARNING_LINE.match(line)] or lines)[-5:]
+                raise RuntimeError(f"Bambu Studio couldn't slice it: {msg}")
+            with open(out, "rb") as f:
+                sliced = f.read()
+            warnings = slicer_warnings((p.stdout or "") + "\n" + (p.stderr or ""), result)
         sliced = keep_pictures(data, sliced)
         try:
             check_safe(sliced)
@@ -1012,7 +1034,8 @@ def slice_3mf(data: bytes, plate: int, target: str = "", bed_type: str = "auto",
         check_applied_settings(sliced, settings)
         check_applied_filaments(sliced, applied_filaments)
         info = summary(sliced, result)
-        info["warnings"] = slicer_warnings((p.stdout or "") + "\n" + (p.stderr or ""), result)
+        info["warnings"] = warnings
+        info["engine"] = engine
         if settings:
             info["applied_settings"] = settings
         if applied_filaments:
@@ -1249,7 +1272,8 @@ class Handler(BaseHTTPRequestHandler):
                             b"in Pandy, open a MakerWorld model and tap Print.</p>", "text/html; charset=utf-8")
         elif path == "/health":
             if self._authorized():
-                self._json(200, {"ok": True, "version": VERSION})
+                found = engines()
+                self._json(200, {"ok": True, "version": VERSION, **({"engines": found} if len(found) > 1 else {})})
         elif path == "/settings":
             if self._authorized():
                 self._json(200, {"version": 1, "settings": SETTINGS, "filaments": True})  # filaments: /slice takes them
@@ -1287,6 +1311,9 @@ class Handler(BaseHTTPRequestHandler):
             filaments = parse_filaments(q.get("filaments", ""))
         except ValueError as e:
             return self._json(400, {"error": str(e)})
+        engine = q.get("engine", "bambu")
+        if engine != "bambu" and (engine != "orca" or not orca.version()):  # never another slicer than the one asked for
+            return self._json(400, {"error": "This Pandy Slicer doesn't have that slicer"})
         if not 0 < length <= MAX_BYTES:
             return self._json(400, {"error": "Send the .3mf as the request body (up to 200 MB)"})
         # The lock comes before reading the body, so only one upload is ever held in memory.
@@ -1298,7 +1325,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": "That isn't a 3MF file"})
             started = time.monotonic()
             args = (data, plate, q.get("printer", ""), q.get("bed_type", "auto"), q.get("filament_type", ""), q.get("filament_color", ""))
-            sliced, info = slice_3mf(*args, **({"settings": settings} if settings else {}), **({"filaments": filaments} if filaments else {}))
+            sliced, info = slice_3mf(*args, **({"settings": settings} if settings else {}), **({"filaments": filaments} if filaments else {}),
+                                   **({"engine": engine} if engine != "bambu" else {}))
             print(f"Sliced {len(data) // 1024} KiB in {time.monotonic() - started:.0f} s")
         except subprocess.TimeoutExpired:
             return self._json(504, {"error": "Slicing took too long"})
