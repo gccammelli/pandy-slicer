@@ -280,6 +280,23 @@ class Disclosed(OrcaCase):
         (_, _, filaments), _, notes, _, _ = self.prepare(cfg)
         self.assertEqual((PETG, ["230"], []), (filaments[0]["inherits"], filaments[0]["nozzle_temperature"], notes))
 
+    def test_a_renamed_filament_made_from_another_material_takes_the_projects_material(self):
+        for kind in (["PETG"], []):
+            cfg = self.cfg(filament_settings_id=["My filament"], filament_type=kind, inherits_group=["", PLA, ""])
+            if not kind:
+                with self.assertRaisesRegex(RuntimeError, "filament My filament"):
+                    self.prepare(cfg)
+                continue
+            (_, _, filaments), _, notes, _, _ = self.prepare(cfg)
+            self.assertEqual(PETG, filaments[0]["inherits"])
+            self.assertIn('It uses "Generic PETG"', notes[0])
+
+    def test_a_print_preset_orcaslicer_lacks_is_named_and_the_layer_height_stays(self):
+        cfg = self.cfg(print_settings_id="0.12mm Mine @BBL A1", layer_height="0.12", wall_loops="6")
+        (_, process, _), _, notes, _, _ = self.prepare(cfg)
+        self.assertEqual(("0.12", "2"), (process["layer_height"], process["wall_loops"]))
+        self.assertIn('no "0.12mm Mine" print settings. It uses "0.20mm Standard"', notes[0])
+
     def test_an_unknown_slicer_is_refused_by_the_slicing_itself(self):
         with self.assertRaisesRegex(RuntimeError, "doesn't have that slicer"):
             server.slice_3mf(project(self.cfg()), 1, engine="prusa")

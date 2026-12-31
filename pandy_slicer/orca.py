@@ -216,12 +216,19 @@ def prepare(data: bytes, target: str, filament_type: str, filament_color: str, s
             process[key] = translated(key, cfg[key])
         elif key in cfg and "gcode" not in key and key not in BLOCKED:
             unused.add(key)
-    process.update({k: cfg[k] for k in PROCESS_KEYS if k in known and isinstance(cfg.get(k), str) and cfg[k]})
+    kept, swapped = PROCESS_KEYS, []
+    wanted_process = cfg.get("print_settings_id", "")
+    parent_process = filament_at(cfg, "inherits_group", 0)
+    if wanted_process and process_name.split(" @", 1)[0] not in {str(p).split(" @", 1)[0] for p in (wanted_process, parent_process) if p}:
+        kept += ("layer_height", "initial_layer_print_height")  # the printer's default must not change these
+        swapped.append(f"{NAME} has no \"{str(wanted_process).split(' @')[0]}\" print settings. It uses \"{process_name.split(' @')[0]}\" "
+                     "with the project's layer heights; its walls, infill and speeds may differ.")
+    process.update({k: cfg[k] for k in kept if k in known and isinstance(cfg.get(k), str) and cfg[k]})
 
     count = len(cfg.get("filament_settings_id") or [])
     if spools and len(spools) != count:
         raise RuntimeError(f"The project has {count} filaments, but {len(spools)} were chosen")
-    notes, chosen, applied, dropped = [], [], [], set()
+    notes, chosen, applied, dropped = swapped, [], [], set()
     parents = cfg.get("inherits_group")
     for i in range(count):
         spool = spools[i] if spools else None
@@ -237,6 +244,9 @@ def prepare(data: bytes, target: str, filament_type: str, filament_color: str, s
         parent = filament_at({"inherits_group": parents}, "inherits_group", i + 1)
         if not values and parent:  # a filament the designer saved under a name of their own: the one it was made from
             found, values = own_filament(parent, machine, filaments)
+            kind = filament_at(cfg, "filament_type", i)
+            if values and (not kind or values.get("filament_type", [""])[0].upper() != kind.upper()):
+                found, values = "", {}  # another material's preset, saved under this one: never its temperatures
         if not values:
             kind = filament_at(cfg, "filament_type", i)
             if not kind:
