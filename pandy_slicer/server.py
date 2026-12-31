@@ -504,6 +504,11 @@ def replace_filaments(cfg: dict, args: list, machine: str, wanted: list):
     for i, spool in enumerate(wanted):
         if spool is None:
             applied.append(None)
+            if files[i]:
+                # A converted filament is loaded from Bambu's file, which only names its parent. Bambu Studio wouldn't see
+                # its filament ID there, which the purge volumes go by, so it is written out in full.
+                kept = flatten_preset(os.path.dirname(files[i]), os.path.basename(files[i]).removesuffix(".json"))
+                files[i] = write_filament(kept, "", f"pandy kept filament {i + 1}") if kept else files[i]
             continue
         preset = spool_preset(machine, spool["type"], spool["id"])
         files[i] = write_filament(preset, spool["color"], f"pandy filament {i + 1}")

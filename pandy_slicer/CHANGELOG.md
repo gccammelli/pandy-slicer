@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.1
+
+- A project converted for another printer, with a spool chosen for only some of its filaments, now gets the right purge
+  volumes: the other filaments were handed to Bambu Studio without their IDs, which gave far too little purge.
+
 ## 1.7.0
 
 - A project can be printed in another material than its designer chose: with a Pandy version that sends the loaded spools,

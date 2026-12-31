@@ -294,6 +294,17 @@ class PresetsTest(unittest.TestCase):
         for other in ({**same, "id": "GFG99"}, {**same, "id": ""}, {**same, "type": "PLA"}):
             self.assertEqual(["--filament-colour=#FFFFFF;#0000FF"], told(other), other)
 
+    def test_a_converted_filament_that_stays_is_written_out_in_full(self):
+        self.spool_presets()
+        cfg = {"filament_settings_id": ["a", "b"]}
+        petg = {"type": "PETG", "id": "GFG02", "color": "#FF0000"}
+        converted = os.path.join(server.BBL, "filament", "Generic PETG.json")
+        args, _ = server.replace_filaments(cfg, ["--load-filaments", f"one.json;{converted}"], self.X1C, [petg, None])
+        with open(args[1].split(";")[1]) as f:
+            kept = json.load(f)
+        self.assertEqual(("pandy kept filament 2", "GFG99", ["255"]), (kept["name"], kept["filament_id"], kept["nozzle_temperature"]))
+        self.assertNotIn("inherits", kept)
+
     def test_the_prime_tower_choice_is_kept_when_filaments_are_loaded(self):
         loaded, two = ["--load-filaments", "a.json;b.json"], {"filament_settings_id": ["a", "b"]}
         for tower in ("1", "0"):
