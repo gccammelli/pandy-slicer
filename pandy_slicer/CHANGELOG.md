@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- With OrcaSlicer, settings on height ranges that it doesn't have are now listed as a warning.
+
 ## 1.8.0
 
 - OrcaSlicer 2.5.5 is in the add-on next to Bambu Studio, which stays the default. It needs a Pandy version with the slicer
