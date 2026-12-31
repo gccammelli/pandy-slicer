@@ -20,7 +20,7 @@ HEAD, OLD = "a" * 40, "b" * 40
 RULES = types.SimpleNamespace(REPO="o/r", CI_CHECKS=("tests",), NOT_IN_APP=("docs/*", "*.md"), VERSION_FILE="version.txt", VERSION_LINES=(r"(?m)^(code = )\d+$",),
                               BESIDE_VERSION=("notes/*",), MAKERS={"phone": ("test.py",)}, engine_problems=lambda pr, need, found: [])
 PR = {"head": {"sha": HEAD, "repo": {"full_name": "o/r"}}, "base": {"ref": "main", "repo": {"full_name": "o/r"}}, "user": {"login": core.MAINTAINER}, "labels": [], "draft": False}
-TESTS = {"name": "tests", "app": {"id": core.ACTIONS_APP, "slug": "github-actions"}, "head_sha": HEAD, "started_at": "1", "status": "completed", "conclusion": "success"}
+TESTS = {"name": "tests", "app": {"id": core.ACTIONS_APP, "slug": "github-actions"}, "head_sha": HEAD, "started_at": "1", "completed_at": "1", "status": "completed", "conclusion": "success"}
 CHECK = {"name": "CodeRabbit", "app": {"id": 1, "slug": "coderabbitai"}, "head_sha": HEAD, "started_at": "1", "status": "completed",
          "conclusion": "success", "output": {"summary": "Result: Success - Review completed"}}
 RABBIT = {"id": 1, "created_at": "1", "user": {"login": "coderabbitai[bot]"}, "body": f'<!-- final_review_risk_coverage:{{"coveredCommitId":"{HEAD}","kind":"reviewed"}} -->'}
@@ -222,10 +222,10 @@ class RepositoryTest(unittest.TestCase):
         merged = self.commit({"app/a": "2"})
         pull = {"number": 7, "merge_commit_sha": merged, "merged_at": "2026-01-02", "base": {"ref": "main"}, "head": {"sha": head or merged}}
         good = {"context": "merge-gate", "state": "success", "created_at": "2026-01-01", "creator": {"login": "github-actions[bot]"}}
-        run = {**TESTS, "head_sha": head or merged, "started_at": "2026-01-01"}
+        run = {**TESTS, "head_sha": head or merged, "started_at": "2026-01-01", "completed_at": "2026-01-01"}
         answers = {"statuses": [good] if statuses is None else [{**good, **s} for s in statuses], "check-runs": [run] if checks is None else [{**run, **c} for c in checks]}
         real = core.git
-        with mock.patch.multiple(core, api=lambda path: [pull] if pulls is None and merged in path else pulls or [], pages=lambda path, *_: answers[path.rsplit("/", 1)[1]],
+        with mock.patch.multiple(core, api=lambda path: [pull] if pulls is None and merged in path else pulls or [], pages=lambda path, *_: answers[path.rsplit("/", 1)[1].removesuffix("?filter=all")],
                                  git=lambda *a: b"" if a[0] == "fetch" else real(*a)):
             return core.merge_problems(RULES, self.base, merged), gated
 
@@ -234,13 +234,19 @@ class RepositoryTest(unittest.TestCase):
 
     def test_a_merge_without_a_passed_gate_is_not(self):
         for change in ({"statuses": []}, {"statuses": [{"state": "failure"}]}, {"statuses": [{"state": "failure"}, {}]}, {"statuses": [{"creator": {"login": "someone"}}]},
-                       {"statuses": [{"context": "other"}]}, {"statuses": [{"created_at": "2026-01-03"}]}, {"checks": []}, {"checks": [{"conclusion": "failure"}]}, {"pulls": []}):
+                       {"statuses": [{"context": "other"}]}, {"statuses": [{"created_at": "2026-01-03"}]}, {"checks": []}, {"checks": [{"conclusion": "failure"}]}, {"checks": [{"completed_at": "2026-01-03"}]}, {"checks": [{"completed_at": None}]}, {"pulls": []}):
             with self.subTest(change):
                 self.setUp()
                 self.assertEqual(1, len(self.released(**change)[0]))
 
     def test_a_verdict_after_the_merge_changes_nothing(self):
         self.assertEqual([], self.released(statuses=[{"state": "failure", "created_at": "2026-01-03"}, {}])[0])
+
+    def test_a_check_that_was_run_again_after_the_merge_changes_nothing(self):
+        self.assertEqual([], self.released(checks=[{}, {"conclusion": "failure", "started_at": "2026-01-03", "completed_at": "2026-01-04"}])[0])
+        with mock.patch.object(core, "api", return_value={"check_runs": []}) as api:
+            core.check_runs("o/r", "c")
+        self.assertIn("filter=all", api.call_args.args[0], "GitHub would hide the run from before the merge")
 
     def test_what_was_merged_must_be_what_was_tested(self):
         self.assertEqual(1, len(self.released(head=self.base)[0]))
@@ -330,6 +336,12 @@ class ReviewTest(unittest.TestCase):
             reviewing.PRIVATE_TERMS.write_text("# people\n\\bsecretname\\b\n")
             with self.assertRaises(SystemExit):
                 reviewing.public("by SecretName")
+
+    def test_a_record_of_a_test_names_the_code_that_made_it(self):
+        code = "x = 1\n"
+        with mock.patch.multiple(gate, MAKERS={"phone": ("made.py",)}, app_digest=lambda _: "app"), mock.patch.object(reviewing, "clean_head", return_value=HEAD), mock.patch.object(Path, "read_text", return_value=code):
+            record = reviewing.new_record("phone", PR)
+        self.assertEqual(core.maker(RULES, "phone", lambda _: code), record["made_by"])
 
     def test_a_record_is_about_the_commit_that_was_allowed(self):
         with mock.patch.object(gate, "app_digest", side_effect=lambda head: f"app of {head}"), mock.patch.object(reviewing, "clean_head", side_effect=["a", "b", "b"]), mock.patch.object(subprocess, "run") as sent:

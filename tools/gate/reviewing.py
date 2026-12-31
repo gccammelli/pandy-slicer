@@ -105,7 +105,7 @@ def new_record(kind: str, pr: dict, **fields) -> dict:
     head = pr["head"]["sha"]
     if clean_head() != head:
         raise SystemExit("The checkout changed since the check began. Nothing was posted.")
-    made_by = {"made_by": gate.maker(kind, lambda path: (HERE.parents[1] / path).read_text())} if kind in gate.MAKERS else {}
+    made_by = {"made_by": gate.maker(gate, kind, lambda path: (HERE.parents[1] / path).read_text())} if kind in gate.MAKERS else {}
     return {"kind": kind, "commit": head, "app": gate.app_digest(head), **made_by, **fields}
 
 

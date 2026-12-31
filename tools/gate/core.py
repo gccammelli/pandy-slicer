@@ -188,6 +188,11 @@ def approved(reviews: list, head: str) -> bool:
     return bool(own) and own[-1]["state"] == "APPROVED" and own[-1]["commit_id"] == head
 
 
+def check_runs(repo: str, commit: str) -> list:
+    """Every run of every check on a commit. By itself GitHub leaves out those that were run again."""
+    return pages(f"repos/{repo}/commits/{commit}/check-runs?filter=all", "check_runs")
+
+
 def ci_problems(checks: list, names, head: str) -> list:
     """The repository's own workflows on this commit. The newest run of each counts; one that was skipped proves nothing."""
     problems = []
@@ -268,7 +273,7 @@ def evaluate(rules, repo: str, number: int) -> tuple:
     base = git("merge-base", head, main).decode().strip()
     need = rules.requirements(base, head)
     problems = judge(rules, pr, need, base != git("rev-parse", main).decode().strip(), unresolved_threads(repo, number), pages(f"repos/{repo}/issues/{number}/comments"),
-                     pages(f"repos/{repo}/commits/{head}/check-runs", "check_runs"), pages(f"repos/{repo}/pulls/{number}/reviews"))
+                     check_runs(repo, head), pages(f"repos/{repo}/pulls/{number}/reviews"))
     return head, need, problems
 
 
@@ -325,6 +330,6 @@ def merge_problems(rules, last: str, commit: str) -> list:
         said = [s for s in verdicts(rules.REPO, head) if s["created_at"] <= merged[0]["merged_at"]]
         if not said or said[0]["state"] != "success":
             problems.append(f"#{number} merged without passing {STATUS}")
-        problems += [f"#{number}: {p}" for p in ci_problems([c for c in pages(f"repos/{rules.REPO}/commits/{head}/check-runs", "check_runs") if (c["started_at"] or "") <= merged[0]["merged_at"]],
+        problems += [f"#{number}: {p}" for p in ci_problems([c for c in check_runs(rules.REPO, head) if c["completed_at"] and c["completed_at"] <= merged[0]["merged_at"]],
                                                                 rules.CI_CHECKS, head)]
     return problems

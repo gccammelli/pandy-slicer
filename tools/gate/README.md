@@ -40,7 +40,7 @@ they refuse until the maintainer has approved that commit.
 `slice_fixtures.py` runs in the Build workflow, once for each engine. It starts the image as Home Assistant does, but without any network,
 so no printer can be reached. It sends the server six projects that it makes itself: a plain model, a project with two filaments, one for another
 printer, one with loaded spools, one for a printer with two nozzles and one with a changed setting. It checks the engine and its version,
-the printer, the filaments, their temperatures, the tool changes, the prime tower and the setting in the G-code. Then it runs the server's own safety
+the printer, the build plate, the filaments, the temperatures, the tool changes, the prime tower and the setting in the G-code. Then it runs the server's own safety
 check on the file, and on two spoiled copies, which the check must refuse.
 
 To try it here: `docker build -t pandy-slicer pandy_slicer && python3 tools/gate/slice_fixtures.py bambu`

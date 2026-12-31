@@ -36,6 +36,7 @@ CASES = (
     ("a changed setting", True, {"settings": {"wall_loops": "4"}}, ["PLA", "PLA"], True),
 )
 TEMPERATURES = {"PLA": (190, 240), "PETG": (220, 280)}
+BEDS = {"PLA": (45, 65), "PETG": (60, 90)}
 
 
 # ---- the projects
@@ -98,6 +99,9 @@ def problems(sliced: bytes, info: dict, engine: str, version: str, several: bool
     temperatures = [int(t) for t in re.findall(r"\d+", said.get("nozzle_temperature", ""))]
     if len(temperatures) < len(types) or not all(TEMPERATURES[t][0] <= c <= TEMPERATURES[t][1] for t, c in zip(types, temperatures)):
         found.append(f"the nozzle temperatures {temperatures} aren't right for {types}")
+    bed = max((int(t) for t in re.findall(r"(?m)^[ \t]*M1[49]0 S(\d+)", gcode)), default=0)
+    if said.get("curr_bed_type") != "Textured PEI Plate" or not all(BEDS[t][0] <= bed <= BEDS[t][1] for t in types):
+        found.append(f"the bed is {said.get('curr_bed_type')} at {bed} degrees")
     printer = f"{said.get('printer_model')} {said.get('nozzle_diameter', '').split(',')[0]} nozzle"
     if printer != asked.get("printer", X1C):
         found.append(f"it is for the printer {printer}")
