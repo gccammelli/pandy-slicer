@@ -326,6 +326,26 @@ class Disclosed(OrcaCase):
         self.assertIn("doesn't say which settings", self.prepare(cfg)[2][0])
         self.assertEqual([], self.prepare(self.cfg())[2])
 
+    def test_a_plain_models_filament_is_one_made_for_the_printer(self):
+        self.preset("filament", "Bambu PLA Basic @BBL X1C", {"instantiation": "true", "compatible_printers": [A1], "filament_type": ["PLA"]})
+        filaments = self.prepare(self.cfg(filament_settings_id=[]), P1S)[0][2]
+        self.assertEqual("Bambu PLA Basic @BBL P1S", filaments[0]["inherits"])
+
+    def test_a_colour_with_alpha_is_kept_beside_a_replaced_spool(self):
+        cfg = self.cfg(filament_settings_id=[PLA, PLA], filament_type=["PLA", "PLA"], filament_colour=["#FF0000FF", "#0000FFFF"])
+        kept = self.prepare(cfg, spools=[{"type": "PLA", "id": "GFA00", "color": "#00FF00"}, None])[1]
+        self.assertEqual(["#00FF00", "#0000FFFF"], kept["filament_colour"])
+
+    def test_an_objects_settings_are_written_in_orcaslicers_words(self):
+        settings = ('<config><object id="1"><metadata key="support_style" value="tree_organic"/><part id="2">'
+                    '<metadata key="sparse_infill_pattern" value="zig-zag"/></part></object></config>')
+        presets, kept = self.prepare(self.cfg(), model_settings=settings)[:2]
+        orca.write_job(self.home, project(self.cfg(), settings), presets, kept)
+        with zipfile.ZipFile(os.path.join(self.home, "model.3mf")) as z:
+            written = z.read("Metadata/model_settings.config").decode()
+        self.assertIn('value="organic"', written)
+        self.assertIn('value="rectilinear"', written)
+
     def test_an_unknown_slicer_is_refused_by_the_slicing_itself(self):
         with self.assertRaisesRegex(RuntimeError, "doesn't have that slicer"):
             server.slice_3mf(project(self.cfg()), 1, engine="prusa")
@@ -365,7 +385,7 @@ class Refusals(OrcaCase):
     run_orca = Slice.run_orca
 
     def test_a_long_plate_warning_is_cut_like_the_others(self):
-        self.assertTrue(all(len(w) <= 500 for w in self.run_orca(plate_warning="x" * 9000)[2]))
+        self.assertEqual(["x" * 500], self.run_orca(plate_warning="x" * 9000)[2])
 
     def test_a_result_that_doesnt_say_what_it_replaced_is_refused(self):
         with self.assertRaisesRegex(RuntimeError, "didn't say"):

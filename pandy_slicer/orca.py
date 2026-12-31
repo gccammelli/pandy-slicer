@@ -163,7 +163,7 @@ def short(preset: str) -> str:
 
 def recoloured(values: dict, color: str) -> dict:
     return {**values, "filament_colour": [color.upper()], "default_filament_colour": [color.upper()]} \
-        if re.fullmatch(r"#[0-9A-Fa-f]{6}", color or "") else values
+        if re.fullmatch(r"#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?", color or "") else values
 
 
 def smooth_timelapse_move(machine: dict, process: dict) -> dict:
@@ -195,14 +195,20 @@ def unprinted_copies(model: bytes) -> set:
     place among its object's build items."""
     seen, found = {}, set()
     try:
-        for _, element in ET.iterparse(io.BytesIO(model)):
+        open_elements = []
+        for event, element in ET.iterparse(io.BytesIO(model), events=("start", "end")):
+            if event == "start":
+                open_elements.append(element)
+                continue
+            open_elements.pop()
             if element.tag.split("}")[-1] == "item":
                 ident = element.get("objectid", "")
                 number = seen.get(ident, 0)
                 seen[ident] = number + 1
                 if element.get("printable") == "0":
                     found.add((ident, str(number)))
-            element.clear()  # the meshes are large
+            if open_elements:
+                open_elements[-1].remove(element)  # the meshes are large
     except ET.ParseError:
         return set()  # nothing is known to be left out on purpose
     return found
@@ -303,7 +309,7 @@ def prepare(data: bytes, target: str, filament_type: str, filament_color: str, s
         default = machine.get("default_print_profile", "")
         suffix = default.split(" @", 1)[1] if " @" in default else ""
         candidates = [f"Bambu {kind} Basic @{suffix}", f"Bambu {kind} @{suffix}", f"Generic {kind} @{suffix}"] if kind else [f"Bambu PLA Basic @{suffix}"]
-        values = next((v for v in (resolve(filaments, c) for c in candidates) if v), None) or spool_preset(name, kind or "PLA", "")
+        values = next((v for v in (own_filament(c, machine, filaments)[1] for c in candidates) if v), None) or spool_preset(name, kind or "PLA", "")
         chosen.append(recoloured(values, filament_color))
     if same_printer:
         # The printer's settings are OrcaSlicer's own, never the project's: say which of the designer's changes that drops.
@@ -355,13 +361,35 @@ def same_filament(cfg: dict, i: int, spool: dict) -> bool:
     return spool["id"] != "" and spool["id"] == ident and spool["type"].upper() == kind.upper()
 
 
+def translated_objects(model_settings: bytes) -> bytes:
+    """model_settings.config with the settings of single objects and parts under OrcaSlicer's names."""
+    try:
+        root = ET.fromstring(model_settings)
+    except ET.ParseError:
+        return model_settings
+    changed = False
+    for node in (n for n in root.iter() if n.tag.split("}")[-1] in ("object", "part")):
+        for entry in (m for m in node if m.tag.split("}")[-1] == "metadata"):
+            value = entry.get("value")
+            new = translated(entry.get("key"), value)
+            if new != value:
+                entry.set("value", new)
+                changed = True
+    return ET.tostring(root, encoding="UTF-8", xml_declaration=True) if changed else model_settings
+
+
 def write_job(work: str, data: bytes, presets: tuple, project: dict) -> list:
     """Writes the project and OrcaSlicer's presets into [work]; returns the arguments that load them."""
     machine, process, filaments = presets
     source = zipfile.ZipFile(io.BytesIO(data))
     with zipfile.ZipFile(os.path.join(work, "model.3mf"), "w", zipfile.ZIP_DEFLATED) as out:
         for info in source.infolist():
-            body = json.dumps(project).encode() if info.filename == "Metadata/project_settings.config" else source.read(info.filename)
+            if info.filename == "Metadata/project_settings.config":
+                body = json.dumps(project).encode()
+            elif info.filename == "Metadata/model_settings.config":
+                body = translated_objects(source.read(info.filename))
+            else:
+                body = source.read(info.filename)
             out.writestr(info, body)
     # OrcaSlicer finds the presets a command line names only in its registry of user presets, next to its system ones.
     registry = os.path.join(work, "data")
