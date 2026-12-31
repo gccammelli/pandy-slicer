@@ -507,7 +507,7 @@ def replace_filaments(cfg: dict, args: list, machine: str, wanted: list):
             if files[i]:
                 # A converted filament is loaded from Bambu's file, which only names its parent. Bambu Studio wouldn't see
                 # its filament ID there, which the purge volumes go by, so it is written out in full.
-                kept = flatten_preset(os.path.dirname(files[i]), os.path.basename(files[i]).removesuffix(".json"))
+                kept = resolved_filament(filament_presets(), os.path.basename(files[i]).removesuffix(".json"))
                 files[i] = write_filament(kept, "", f"pandy kept filament {i + 1}") if kept else files[i]
             continue
         preset = spool_preset(machine, spool["type"], spool["id"])
@@ -528,10 +528,9 @@ def replace_filaments(cfg: dict, args: list, machine: str, wanted: list):
 
 def keep_prime_tower(cfg: dict, args: list) -> list:
     """[args] that also tell Bambu Studio the project's prime tower choice when they load filaments: converted or replaced
-    ones otherwise switch the tower off."""
+    ones otherwise switch the tower off. One filament has a tower too, for a smooth time-lapse."""
     tower = cfg.get("enable_prime_tower")
-    several = len(cfg.get("filament_settings_id") or []) > 1
-    return [*args, f"--enable-prime-tower={tower}"] if "--load-filaments" in args and several and tower in ("0", "1") else args
+    return [*args, f"--enable-prime-tower={tower}"] if "--load-filaments" in args and tower in ("0", "1") else args
 
 
 def check_applied_filaments(sliced: bytes, applied: list):

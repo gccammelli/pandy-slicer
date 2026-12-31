@@ -4,6 +4,8 @@
 
 - A project converted for another printer, with a spool chosen for only some of its filaments, now gets the right purge
   volumes: the other filaments were handed to Bambu Studio without their IDs, which gave far too little purge.
+- A project in one filament keeps its prime tower when it is converted or gets another spool, which matters for a smooth
+  time-lapse.
 
 ## 1.7.0
 

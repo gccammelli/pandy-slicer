@@ -299,19 +299,27 @@ class PresetsTest(unittest.TestCase):
         cfg = {"filament_settings_id": ["a", "b"]}
         petg = {"type": "PETG", "id": "GFG02", "color": "#FF0000"}
         converted = os.path.join(server.BBL, "filament", "Generic PETG.json")
+        # The values of printers with two nozzles come from an "include" template.
+        for name, preset in (("two nozzles", {"filament_preheat_temperature_delta": ["10"]}),
+                             ("Generic PETG", {"inherits": "Generic PETG root", "include": ["two nozzles"], "instantiation": "true"})):
+            with open(os.path.join(server.BBL, "filament", f"{name}.json"), "w") as f:
+                json.dump({"name": name, **preset}, f)
         args, _ = server.replace_filaments(cfg, ["--load-filaments", f"one.json;{converted}"], self.X1C, [petg, None])
         with open(args[1].split(";")[1]) as f:
             kept = json.load(f)
         self.assertEqual(("pandy kept filament 2", "GFG99", ["255"]), (kept["name"], kept["filament_id"], kept["nozzle_temperature"]))
         self.assertNotIn("inherits", kept)
+        self.assertNotIn("include", kept)
+        self.assertEqual(["10"], kept["filament_preheat_temperature_delta"])
 
     def test_the_prime_tower_choice_is_kept_when_filaments_are_loaded(self):
         loaded, two = ["--load-filaments", "a.json;b.json"], {"filament_settings_id": ["a", "b"]}
         for tower in ("1", "0"):
             self.assertEqual([*loaded, f"--enable-prime-tower={tower}"], server.keep_prime_tower({**two, "enable_prime_tower": tower}, loaded))
-        # Nothing is said when no filament is loaded, for one filament, or when the project doesn't say.
+        # One filament has a tower too, for a smooth time-lapse.
+        self.assertEqual([*loaded, "--enable-prime-tower=1"], server.keep_prime_tower({"filament_settings_id": ["a"], "enable_prime_tower": "1"}, loaded))
+        # Nothing is said when no filament is loaded, or when the project doesn't say.
         self.assertEqual([], server.keep_prime_tower({**two, "enable_prime_tower": "1"}, []))
-        self.assertEqual(loaded, server.keep_prime_tower({"filament_settings_id": ["a"], "enable_prime_tower": "1"}, loaded))
         self.assertEqual(loaded, server.keep_prime_tower(two, loaded))
 
     def test_a_designers_own_printer_is_the_system_one_of_its_model(self):
