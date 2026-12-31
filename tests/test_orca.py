@@ -118,7 +118,9 @@ class Prepare(OrcaCase):
         self.assertEqual((P1S, "0.20mm Standard @BBL X1C", "Bambu PLA Basic @BBL P1S"),
                          (machine["inherits"], process["inherits"], filaments[0]["inherits"]))
         self.assertNotIn("nozzle_temperature", filaments[0])  # the designer's was for another printer
-        self.assertEqual((A1, []), (converted, notes))
+        self.assertEqual(A1, converted)
+        self.assertEqual(1, len(notes))
+        self.assertIn("for another printer, so they aren't used: nozzle temperature", notes[0])
 
     def test_missing_printer_or_filament_is_said_and_never_swapped_for_another_material(self):
         with self.assertRaisesRegex(RuntimeError, "OrcaSlicer has no settings for the Bambu Lab H3C"):
@@ -256,6 +258,31 @@ class Corners(OrcaCase):
         sliced = project({})
         self.assertEqual(sliced, orca.fill_printer_id(sliced, "Bambu Lab P1S"))
         orca.check_nothing_left_out(sliced, {1: 2})
+
+
+class Disclosed(OrcaCase):
+    def test_every_changed_printer_setting_is_named_and_none_is_applied(self):
+        cfg = self.cfg(wall_loops=["9"], layer_height="0.3", machine_start_gcode="x",
+                       different_settings_to_system=["", "", "layer_height;machine_start_gcode"])
+        (machine, _, _), _, notes, _, _ = self.prepare(cfg)
+        self.assertIn("its own printer settings", notes[0])
+        self.assertIn("layer height", notes[0])
+        self.assertNotIn("gcode", notes[0])
+        self.assertNotIn("layer_height", machine)
+
+    def test_a_stand_in_filament_says_the_designers_values_are_gone(self):
+        notes = self.prepare(self.cfg(filament_settings_id=["My PETG"], filament_type=["PETG"]))[2]
+        self.assertIn("temperatures, flow and other settings", notes[0])
+
+    def test_a_renamed_filament_is_sliced_as_the_one_it_was_made_from_with_the_designers_changes(self):
+        cfg = self.cfg(filament_settings_id=["case filament"], filament_type=["PETG"], inherits_group=["", PETG, ""],
+                       nozzle_temperature=["230"], different_settings_to_system=["", "nozzle_temperature", ""])
+        (_, _, filaments), _, notes, _, _ = self.prepare(cfg)
+        self.assertEqual((PETG, ["230"], []), (filaments[0]["inherits"], filaments[0]["nozzle_temperature"], notes))
+
+    def test_an_unknown_slicer_is_refused_by_the_slicing_itself(self):
+        with self.assertRaisesRegex(RuntimeError, "doesn't have that slicer"):
+            server.slice_3mf(project(self.cfg()), 1, engine="prusa")
 
 
 class Refusals(OrcaCase):

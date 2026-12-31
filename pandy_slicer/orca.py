@@ -221,7 +221,8 @@ def prepare(data: bytes, target: str, filament_type: str, filament_color: str, s
     count = len(cfg.get("filament_settings_id") or [])
     if spools and len(spools) != count:
         raise RuntimeError(f"The project has {count} filaments, but {len(spools)} were chosen")
-    notes, chosen, applied = [], [], []
+    notes, chosen, applied, dropped = [], [], [], set()
+    parents = cfg.get("inherits_group")
     for i in range(count):
         spool = spools[i] if spools else None
         if spool:
@@ -233,12 +234,16 @@ def prepare(data: bytes, target: str, filament_type: str, filament_color: str, s
             applied.append(None)
         wanted = filament_at(cfg, "filament_settings_id", i)
         found, values = own_filament(wanted, machine, filaments)
+        parent = filament_at({"inherits_group": parents}, "inherits_group", i + 1)
+        if not values and parent:  # a filament the designer saved under a name of their own: the one it was made from
+            found, values = own_filament(parent, machine, filaments)
         if not values:
             kind = filament_at(cfg, "filament_type", i)
             if not kind:
                 raise RuntimeError(f"{NAME} has no settings for the filament {wanted}")
             values = spool_preset(name, kind, filament_at(cfg, "filament_ids", i))
-            notes.append(f"{NAME} has no \"{wanted.split(' @')[0]}\" settings for this printer. It uses \"{values['name'].split(' @')[0]}\".")
+            notes.append(f"{NAME} has no \"{wanted.split(' @')[0]}\" settings for this printer. It uses \"{values['name'].split(' @')[0]}\", "
+                         "so the designer's temperatures, flow and other settings for that filament aren't used.")
         elif same_printer:
             # The designer's changes belong to their filament preset for their printer.
             for key in changed_keys(cfg, i + 1):
@@ -247,6 +252,8 @@ def prepare(data: bytes, target: str, filament_type: str, filament_color: str, s
                     values[key] = translated(key, [value[i]])
                 elif key in cfg and "gcode" not in key and key not in BLOCKED:
                     unused.add(key)
+        else:
+            dropped.update(k for k in changed_keys(cfg, i + 1) if k in cfg and "gcode" not in k and k not in BLOCKED)
         chosen.append(recoloured(values, filament_at(cfg, "filament_colour", i)))
     if not count:  # a plain model
         kind = re.sub(r"[^A-Za-z0-9+\- ]", "", filament_type or "").strip()
@@ -256,8 +263,15 @@ def prepare(data: bytes, target: str, filament_type: str, filament_color: str, s
         values = next((v for v in (resolve(filaments, c) for c in candidates) if v), None) or spool_preset(name, kind or "PLA", "")
         chosen.append(recoloured(values, filament_color))
     if same_printer:
-        unused.update(k for k in changed_keys(cfg, count + 1) if k in cfg and "gcode" not in k and k not in BLOCKED and k not in known)
+        # The printer's settings are OrcaSlicer's own, never the project's: say which of the designer's changes that drops.
+        printer = sorted(k for k in changed_keys(cfg, count + 1) if k in cfg and "gcode" not in k and k not in BLOCKED)
+        if printer:
+            notes.insert(0, f"{NAME} uses its own printer settings, so these of the designer's aren't used: "
+                            f"{', '.join(k.replace('_', ' ') for k in printer)}.")
 
+    if dropped:
+        notes.insert(0, "The designer changed these filament settings for another printer, so they aren't used: "
+                        f"{', '.join(sorted(k.replace('_', ' ') for k in dropped))}.")
     if model_settings:
         unused |= object_settings(model_settings, cfg, known)
     if unused:

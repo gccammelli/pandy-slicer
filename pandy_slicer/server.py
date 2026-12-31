@@ -543,7 +543,7 @@ def keep_prime_tower(cfg: dict, args: list) -> list:
 
 
 def check_applied_filaments(sliced: bytes, applied: list):
-    """Raises unless Bambu Studio really sliced with every replaced filament's preset."""
+    """Raises unless the slicer really sliced with every replaced filament's preset."""
     if not any(applied):
         return
     try:
@@ -553,7 +553,7 @@ def check_applied_filaments(sliced: bytes, applied: list):
         used = None
     if not isinstance(used, list) or len(used) != len(applied) \
             or any(a and used[i] != f"pandy filament {i + 1}" for i, a in enumerate(applied)):
-        raise RuntimeError("Bambu Studio didn't use the chosen filament's settings")
+        raise RuntimeError("The slicer didn't use the chosen filament's settings")
 
 
 def conversion(data: bytes, target: str, filament_type: str = "", filament_color: str = ""):
@@ -964,6 +964,8 @@ def check_parts(data: bytes, plate: int):
 def slice_3mf(data: bytes, plate: int, target: str = "", bed_type: str = "auto", filament_type: str = "", filament_color: str = "", settings=None, filaments=None, engine: str = "bambu"):
     """Slices one plate (0 = all) with [engine] ("bambu" or "orca") and returns (sliced 3mf bytes, summary dict). Raises
     RuntimeError with the slicer's message."""
+    if engine not in ("bambu", "orca"):
+        raise RuntimeError("This Pandy Slicer doesn't have that slicer")
     settings = parse_settings(json.dumps(settings)) if settings else {}
     check_zip(data)
     check_parts(data, plate)

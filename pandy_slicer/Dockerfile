@@ -21,7 +21,11 @@ RUN git clone -q --depth 1 --branch "v${ORCA_VERSION}" --filter=blob:none --spar
     && mkdir -p /opt/orca-slicer/pandy \
     && cp -r resources/profiles/BBL /opt/orca-slicer/pandy/BBL \
     && find /opt/orca-slicer/pandy/BBL -type f ! -name '*.json' -delete \
-    && grep -ohE 'add(_nullable)?\("[a-z0-9_]+"' src/libslic3r/PrintConfig.cpp | cut -d'"' -f2 | sort -u > /opt/orca-slicer/pandy/settings.txt \
+    && { grep -ohE 'add(_nullable)?\("[a-z0-9_]+"' src/libslic3r/PrintConfig.cpp | cut -d'"' -f2; \
+         sed -n '/filament_extruder_override_keys = {/,/};/p' src/libslic3r/PrintConfig.cpp | grep -oE '"filament_[a-z0-9_]+"' | tr -d '"'; \
+         for axis in x y z e; do for limit in speed acceleration jerk; do echo "machine_max_${limit}_${axis}"; done; done; \
+       } | sort -u > /opt/orca-slicer/pandy/settings.txt \
+    && grep -qx filament_retraction_length /opt/orca-slicer/pandy/settings.txt \
     && echo "${ORCA_VERSION}" > /opt/orca-slicer/pandy/version \
     && cd /opt/orca-slicer/resources && rm -rf web hms images model tooltip i18n shaders \
     && find profiles -mindepth 1 -maxdepth 1 ! -name 'BBL*' -exec rm -rf {} + \
