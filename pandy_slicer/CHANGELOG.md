@@ -1,7 +1,16 @@
 # Changelog
 
-## Unreleased
+## 1.7.0
 
+- A project can be printed in another material than its designer chose: with a Pandy version that sends the loaded spools,
+  each filament that differs is sliced with Bambu Studio's own settings for that spool and printer (temperatures, cooling,
+  flow and speed limits). The settings of the designer's filament were always used before.
+- A plain model, or a project, in a material Bambu Studio has no settings for on that printer is refused, naming the material.
+  A plain model was sliced as Bambu PLA Basic before.
+- A project in several filaments keeps its prime tower setting when it is converted to another printer or a filament is
+  replaced. Bambu Studio switched the tower off before.
+- When a chosen spool is another filament or colour than the project's, in a print with several filaments, the purge
+  volumes are calculated again.
 - Printing on the X2D works: its sliced files are no longer refused for a missing start sequence (nor are the P2S's
   and A2L's), its certificate is trusted, and the print starts from the right address. Thanks to TomK.
 - Through the add-on, prints on the P2S get the address it accepts too (it answered 0500-4002, "Unsupported print file path
@@ -12,6 +21,8 @@
 - Plates in two filaments for the P3C, H3C and A1 mini are no longer refused by mistake, nor is the P3C's own end code.
 - The check of a large plate takes about 300 MB less memory. Tall plates in two filaments are checked in seconds instead
   of minutes; very large ordinary ones take up to twice as long, 4.4 instead of 2.2 seconds for 19 MB of G-code.
+- A plate on which something prints where the prime tower does is refused. Bambu Studio refuses an object that crosses the
+  tower's outline, but not one that is wholly within it: with two filaments both print in the same place.
 - Temperatures count in lower case and after spaces, too, and one that is no plain number is refused.
 - If the check itself fails, the reason says so, and the file is still refused. A result without a sliced plate is refused.
 - A plate with parts that Bambu Studio's command line would print as solid plastic is refused, and the message names them:

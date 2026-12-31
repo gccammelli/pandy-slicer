@@ -13,6 +13,7 @@ import os
 import random
 import re
 import unittest
+import unittest.mock
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -713,6 +714,102 @@ class ServerTest(unittest.TestCase):
         server.check_safe(sliced(good))
         with self.assertRaisesRegex(RuntimeError, "drive the toolhead into what it has printed.*plate_1.gcode.*the toolhead"):
             server.check_safe(sliced(good.replace("G1 X200 Y20", "G1 X60 Y20")))
+
+    def test_check_safe_refuses_what_prints_into_the_prime_tower(self):
+        spec = importlib.util.spec_from_file_location("server", os.path.join(HERE, "..", "pandy_slicer", "server.py"))
+        server = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(server)
+        gcode = HEADER.replace("G29", "M1002 gcode_claim_action : 2\nG29") + column()
+        for listed in (b"{}", None):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as z:
+                z.writestr("Metadata/plate_1.gcode", gcode)
+                if listed:
+                    z.writestr("Metadata/plate_1.json", listed)
+            with unittest.mock.patch.object(server.sequence, "in_tower", create=True, return_value="It is in the tower.") as in_tower:
+                with self.assertRaisesRegex(RuntimeError, "isn't safe to print: It is in the tower"):
+                    server.check_safe(buf.getvalue())
+            self.assertEqual(listed, in_tower.call_args.args[0])
+
+
+class InTowerTest(unittest.TestCase):
+    """Whether something prints where the prime tower does: the lines of both, layer by layer."""
+    TOWER = {"id": 1000, "name": "wipe_tower", "bbox": [15, 219.6, 50.4, 246]}
+    HERE = "X 15 to 50 mm, Y 220 to 246 mm"
+    SAID = f"An object stands where the prime tower prints: {HERE}. Move it away from there and slice again."
+    SOLID = ("Prime tower", [(18, 222 + k, 48, 222 + k) for k in range(21)])
+    HOLLOW = ("Prime tower", [(18, 222, 48, 222), (48, 222, 48, 244), (48, 244, 18, 244), (18, 244, 18, 222)])
+    PIN = ("Outer wall", [(29, 223, 35, 223), (35, 223, 35, 229)])
+
+    @staticmethod
+    def layer(*features):
+        return "; CHANGE_LAYER\n; Z_HEIGHT: 0.2\n" + "".join(
+            f"; FEATURE: {name}\n" + "".join(f"G1 X{x} Y{y} F9000\nG1 X{a} Y{b} E.5\n" for x, y, a, b in lines)
+            for name, lines in features)
+
+    def said(self, gcode, *entries):
+        return sequence.in_tower(json.dumps({"bbox_objects": entries or [self.TOWER]}).encode(), "M83\n" + gcode)
+
+    def test_what_prints_into_the_tower_is_refused(self):
+        self.assertEqual(self.SAID, self.said(self.layer(self.SOLID, self.PIN)))
+        self.assertEqual(self.SAID, self.said(self.layer(self.PIN, self.SOLID)))
+        self.assertEqual(self.SAID, self.said(self.layer(self.SOLID, ("Support", [(29, 223, 35, 223)]))))
+        # An arch with a leg in the tower, or a loose piece: the rest of the object stands elsewhere.
+        self.assertEqual(self.SAID, self.said(self.layer(self.SOLID, ("Inner wall", [(129, 23, 135, 23)])) + self.layer(self.SOLID, self.PIN)))
+
+    def test_what_does_not_is_fine(self):
+        for features in ([self.SOLID, ("Outer wall", [(100, 100, 120, 100), (60, 200, 60, 250)])],
+                         [self.HOLLOW, ("Outer wall", [(29, 226, 35, 226), (35, 226, 35, 232)])],
+                         [self.SOLID, ("Outer wall", [(48.4, 230, 60, 230)])],
+                         [self.SOLID, ("Custom", self.PIN[1]), ("Skirt", self.PIN[1])]):
+            self.assertIsNone(self.said(self.layer(*features)), features[1:])
+        self.assertIsNone(self.said(self.layer(self.SOLID) + self.layer(self.PIN)), "above the tower")
+        self.assertIsNone(self.said("G1 X29 Y223\nG1 X35 E1\n" + self.layer(self.SOLID)), "before the first feature")
+        both = self.layer(self.SOLID, self.PIN)
+        self.assertIsNone(self.said(both, {"id": 1, "name": "a", "bbox": [29, 223, 35, 229]}), "no tower")
+        self.assertIsNone(self.said(both, {**self.TOWER, "id": 1}), "an object somebody named so")
+
+    def test_every_kind_of_move_counts(self):
+        def after(moves):
+            return self.said(self.layer(self.SOLID) + "; FEATURE: Outer wall\n" + moves)
+        for moves in ("G1 X30 Y230\nG2 X30 Y230 I4 J0 E1", "G1 X30 Y230\nG3 X30 Y230 I4 E1", "G1 X30 Y230\nG3 X38 Y230 I4 J0 E1",
+                      "G1 X30 Y230\nG2 X38 Y230 I4 J0 E1", "G1 X30 Y230\nG2 X36 Y230 E1", "G1 X30 Y230\nG91\nG1 X6 E1",
+                      "G1 X-30 Y+230\nG92 X30\nG1 X36 E1", "M82\nG92 E5\nG1 X30 Y230\nG1 X36 E5.5", "G1X30Y230\nG1X36E1",
+                      "G1 X30 Y226\nG01 Y232 E1"):
+            self.assertEqual(self.SAID, after(moves), moves)
+        for moves in ("G1 X130 Y130\nG2 X130 Y130 I4 J0 E1", "G1 X30 Y230\nG1 X36 E-1\nG1 E1\nG0 X30 E1\nG29.1 X36 E1\nG4 X30 E1",
+                      "M82\nG92 E5\nG1 X30 Y230\nG1 X36 E4.5\nG1 X30 E4.5", "G92 E0\nG1 E5\nM82\nG1 X30 Y230\nG1 X36 E4", "G1 X130 Y230\nG91\nG1 X6 Y-1 E1\nG90\nG1 X130 E1"):
+            self.assertIsNone(after(moves), moves)
+        marked = "; CHANGE_LAYER\n; WIPE_TOWER_START\nG1 X20 Y230\nG1 X40 Y230 E1\n; WIPE_TOWER_END\n"
+        self.assertIsNone(self.said(marked))
+        self.assertEqual(self.SAID, self.said(marked + "; FEATURE: Outer wall\nG1 X30 Y230\nG1 X36 Y230 E1"))
+
+    def test_a_tower_that_cannot_be_checked_is_refused(self):
+        said = f"Pandy Slicer couldn't check whether something prints in the prime tower's place: {self.HERE}. Keep that place free and slice again."
+        self.assertEqual(said, self.said(""))
+        self.assertEqual(said, self.said(self.layer(self.PIN)), "no line of the tower")
+        with unittest.mock.patch.object(sequence, "squares_of", side_effect=MemoryError):
+            self.assertEqual(said, self.said(self.layer(self.SOLID, self.PIN)))
+        for odd in ([50, 220, 15, 246], [0, 0, 9e9, 9e9], [15, 220, 50, float("nan")]):
+            self.assertIsNotNone(self.said(self.layer(self.SOLID), {**self.TOWER, "bbox": odd}), odd)
+
+    def test_a_list_that_does_not_tell_refuses_nothing(self):
+        both = self.layer(self.SOLID, self.PIN)
+        for plate in (None, b'{"bbox_objects":[]}', b'{"bbox_objects":[{"name":"a","id":1}]}'):
+            self.assertIsNone(sequence.in_tower(plate, both), plate)
+
+    def test_a_list_that_cannot_be_read_is_refused(self):
+        both = self.layer(self.SOLID, self.PIN)
+        for plate in (b"", b"{}", b"[]", b"\xff", b"[" * 100000, b'{"bbox_objects":3}', b'{"bbox_objects":[3]}',
+                      b'{"bbox_objects":[{"name":"wipe_tower","id":1000}]}'):
+            self.assertIn("list of objects can't be read", sequence.in_tower(plate, both), plate[:60])
+        for odd in ({**self.TOWER, "bbox": [1, 2]}, {**self.TOWER, "id": float("inf")}, {**self.TOWER, "bbox": ["left", 2, 3, 4]}):
+            self.assertIn("list of objects can't be read", self.said(both, odd, self.TOWER), odd)
+
+    def test_a_tower_past_the_edge_of_the_plate_is_refused(self):
+        for area, refused in (("0x0,256x0,256x256,0x256", False), ("0x0,40x0,40x256,0x256", True), ("0x0,256x0,256x230,0x230", True)):
+            said = self.said(self.layer(self.SOLID) + f"; CONFIG_BLOCK_START\n; printable_area = {area}\n; CONFIG_BLOCK_END\n")
+            self.assertEqual(refused, said is not None and "past the edge of the plate" in said, (area, said))
 
 
 if __name__ == "__main__":
