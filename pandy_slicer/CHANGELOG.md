@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- An upload for an H3C or P3C answers with the `ftp:///cache/…` address those printers start a file from.
+
 ## 1.8.0
 
 - OrcaSlicer 2.5.5 is in the add-on next to Bambu Studio, which stays the default. It needs a Pandy version with the slicer
