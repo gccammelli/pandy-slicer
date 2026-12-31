@@ -291,6 +291,20 @@ class Disclosed(OrcaCase):
             self.assertEqual(PETG, filaments[0]["inherits"])
             self.assertIn('It uses "Generic PETG"', notes[0])
 
+    def test_a_preset_of_another_material_is_not_used_under_its_own_name_either(self):
+        (_, _, filaments), _, notes, _, _ = self.prepare(self.cfg(filament_type=["PETG"]))
+        self.assertEqual(PETG, filaments[0]["inherits"])
+        self.assertIn('"Bambu PLA Basic" is for PLA, but the project says PETG. It uses "Generic PETG"', notes[0])
+
+    def test_long_names_and_lists_keep_each_warning_short_and_readable(self):
+        keys = [f"only_bambu_{i}" for i in range(80)]
+        cfg = self.cfg(print_settings_id="p" * 9000, filament_settings_id=["f" * 9000], filament_type=["PETG"],
+                       different_settings_to_system=[";".join(keys), "", ""], **{k: "1" for k in keys})
+        notes = self.prepare(cfg)[2]
+        self.assertTrue(all(len(n) <= 500 for n in notes))
+        self.assertTrue(any("print settings. It uses" in n for n in notes))
+        self.assertTrue(any('It uses "Generic PETG"' in n for n in notes))
+
     def test_a_print_preset_orcaslicer_lacks_is_named_and_the_layer_height_stays(self):
         cfg = self.cfg(print_settings_id="0.12mm Mine @BBL A1", layer_height="0.12", wall_loops="6")
         (_, process, _), _, notes, _, _ = self.prepare(cfg)
@@ -300,6 +314,29 @@ class Disclosed(OrcaCase):
     def test_an_unknown_slicer_is_refused_by_the_slicing_itself(self):
         with self.assertRaisesRegex(RuntimeError, "doesn't have that slicer"):
             server.slice_3mf(project(self.cfg()), 1, engine="prusa")
+
+
+class Copies(OrcaCase):
+    def sliced(self, labels: str) -> bytes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("Metadata/plate_1.json", json.dumps({"bbox_objects": [{"name": "a"}]}))  # one box for copies alike
+            z.writestr("Metadata/plate_1.gcode", f"; HEADER_BLOCK_START\n; model label id: {labels}\nG28\n")
+        return buf.getvalue()
+
+    def test_copies_that_are_alike_are_counted_one_by_one(self):
+        orca.check_nothing_left_out(self.sliced("8,9"), {1: 2})
+        with self.assertRaisesRegex(RuntimeError, "leave 1 of the 2 objects"):
+            orca.check_nothing_left_out(self.sliced("8"), {1: 2})
+
+    def test_a_copy_marked_not_to_be_printed_is_not_missed(self):
+        model = (b'<build><item objectid="19" printable="1"/><item objectid="29" printable="1"/>'
+                 b'<item objectid="19" printable="0"/></build>')
+        instance = '<model_instance><metadata key="object_id" value="{}"/><metadata key="instance_id" value="{}"/></model_instance>'
+        settings = ('<config><plate><metadata key="plater_id" value="1"/>'
+                    + "".join(instance.format(*i) for i in ((19, 0), (19, 1), (29, 0))) + "</plate></config>").encode()
+        self.assertEqual({1: 2}, orca.plate_objects(settings, 1, model))
+        self.assertEqual({1: 3}, orca.plate_objects(settings, 1))
 
 
 class Refusals(OrcaCase):

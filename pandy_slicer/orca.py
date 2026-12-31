@@ -154,6 +154,11 @@ def filament_at(cfg: dict, key: str, i: int, default: str = "") -> str:
     return values[i] if isinstance(values, list) and i < len(values) and isinstance(values[i], str) else default
 
 
+def short(preset: str) -> str:
+    """A preset's name for a message: without its printer, and not so long that it would crowd out what is said about it."""
+    return str(preset).split(" @", 1)[0][:80]
+
+
 def recoloured(values: dict, color: str) -> dict:
     return {**values, "filament_colour": [color.upper()], "default_filament_colour": [color.upper()]} \
         if re.fullmatch(r"#[0-9A-Fa-f]{6}", color or "") else values
@@ -179,17 +184,32 @@ def object_settings(model_settings: bytes, cfg: dict, known: set) -> set:
     return {k for k in keys if k in cfg and k not in known and k not in PRESET_META}
 
 
-def plate_objects(model_settings: bytes, plate: int) -> dict:
-    """How many object copies each plate of the project lists."""
+def unprinted_copies(model: bytes) -> set:
+    """(object id, instance number) of the copies the project marks as not to be printed: the instance number is the copy's
+    place among its object's build items."""
+    seen, found = {}, set()
+    for item in re.findall(rb"<item\b[^>]*>", model):
+        attrs = dict(re.findall(rb'([\w:]+)="([^"]*)"', item))
+        ident = attrs.get(b"objectid", b"").decode("ascii", "replace")
+        number = seen.get(ident, 0)
+        seen[ident] = number + 1
+        if attrs.get(b"printable") == b"0":
+            found.add((ident, str(number)))
+    return found
+
+
+def plate_objects(model_settings: bytes, plate: int, model: bytes = b"") -> dict:
+    """How many object copies each plate of the project lists for printing."""
     try:
         root = ET.fromstring(model_settings)
     except ET.ParseError:
         return {}
-    found = {}
+    found, unprinted = {}, unprinted_copies(model)
     for p in (n for n in root.iter() if n.tag.split("}")[-1] == "plate"):
         number = next((m.get("value") for m in p if m.get("key") == "plater_id"), "")
         if number and number.isdigit() and (plate == 0 or int(number) == plate):
-            found[int(number)] = sum(1 for n in p if n.tag.split("}")[-1] == "model_instance")
+            instances = [{m.get("key"): m.get("value") for m in n} for n in p if n.tag.split("}")[-1] == "model_instance"]
+            found[int(number)] = sum((i.get("object_id"), i.get("instance_id")) not in unprinted for i in instances)
     return found
 
 
@@ -221,7 +241,7 @@ def prepare(data: bytes, target: str, filament_type: str, filament_color: str, s
     parent_process = filament_at(cfg, "inherits_group", 0)
     if wanted_process and process_name.split(" @", 1)[0] not in {str(p).split(" @", 1)[0] for p in (wanted_process, parent_process) if p}:
         kept += ("layer_height", "initial_layer_print_height")  # the printer's default must not change these
-        swapped.append(f"{NAME} has no \"{str(wanted_process).split(' @')[0]}\" print settings. It uses \"{process_name.split(' @')[0]}\" "
+        swapped.append(f"{NAME} has no \"{short(wanted_process)}\" print settings. It uses \"{short(process_name)}\" "
                      "with the project's layer heights; its walls, infill and speeds may differ.")
     process.update({k: cfg[k] for k in kept if k in known and isinstance(cfg.get(k), str) and cfg[k]})
 
@@ -242,17 +262,20 @@ def prepare(data: bytes, target: str, filament_type: str, filament_color: str, s
         wanted = filament_at(cfg, "filament_settings_id", i)
         found, values = own_filament(wanted, machine, filaments)
         parent = filament_at({"inherits_group": parents}, "inherits_group", i + 1)
+        kind = filament_at(cfg, "filament_type", i)
+        other = ""  # the material of a preset that isn't the project's: never its temperatures
+        if values and kind and values.get("filament_type", [""])[0].upper() != kind.upper():
+            other, found, values = values.get("filament_type", [""])[0], "", {}
         if not values and parent:  # a filament the designer saved under a name of their own: the one it was made from
             found, values = own_filament(parent, machine, filaments)
-            kind = filament_at(cfg, "filament_type", i)
             if values and (not kind or values.get("filament_type", [""])[0].upper() != kind.upper()):
-                found, values = "", {}  # another material's preset, saved under this one: never its temperatures
+                found, values = "", {}
         if not values:
-            kind = filament_at(cfg, "filament_type", i)
             if not kind:
                 raise RuntimeError(f"{NAME} has no settings for the filament {wanted}")
             values = spool_preset(name, kind, filament_at(cfg, "filament_ids", i))
-            notes.append(f"{NAME} has no \"{wanted.split(' @')[0]}\" settings for this printer. It uses \"{values['name'].split(' @')[0]}\", "
+            why = f"\"{short(wanted)}\" is for {other}, but the project says {kind}" if other else f"{NAME} has no \"{short(wanted)}\" settings for this printer"
+            notes.append(f"{why}. It uses \"{short(values['name'])}\", "
                          "so the designer's temperatures, flow and other settings for that filament aren't used.")
         elif same_printer:
             # The designer's changes belong to their filament preset for their printer.
@@ -310,7 +333,8 @@ def prepare(data: bytes, target: str, filament_type: str, filament_color: str, s
                "print_settings_id": "pandy process", "compatible_printers": [name]}
     chosen = [{**values, "type": "filament", "name": f"pandy filament {i + 1}", "from": "User", "inherits": values["name"],
                "filament_settings_id": [f"pandy filament {i + 1}"], "compatible_printers": [name]} for i, values in enumerate(chosen)]
-    return (machine, process, chosen), project, notes, applied, "" if same_printer else source
+    # The app and the result's header take 500 characters of a warning; a longer one can cost all of them.
+    return (machine, process, chosen), project, [n[:500] for n in notes], applied, "" if same_printer else source
 
 
 def same_filament(cfg: dict, i: int, spool: dict) -> bool:
@@ -366,6 +390,12 @@ def check_nothing_left_out(sliced: bytes, listed: dict):
             printed = len([o for o in json.loads(z.read(f"Metadata/plate_{number}.json"))["bbox_objects"] if o.get("name") != "wipe_tower"])
         except KeyError:
             continue  # a plate that wasn't asked for, or has nothing on it
+        # The pictures' boxes hold one entry for copies that are alike; the G-code's header names every copy it prints.
+        if f"Metadata/plate_{number}.gcode" in z.namelist():
+            with z.open(f"Metadata/plate_{number}.gcode") as gcode:
+                labels = re.search(rb"(?m)^; model label id: ([0-9,]+)", gcode.read(65536))
+            if labels:
+                printed = len(labels[1].split(b","))
         if printed < count:
             raise RuntimeError(f"{NAME} would leave {count - printed} of the {count} objects on plate {number} out: they don't "
                                "fit on this printer's plate. Use Bambu Studio for this print.")
@@ -376,7 +406,8 @@ def slice_project(work: str, data: bytes, plate: int, target: str, filament_type
     """Slices [data] in [work] with OrcaSlicer. Returns (sliced file, result.json, warnings, applied filaments, converted from)."""
     presets, project, notes, applied, converted_from = prepare(data, target, filament_type, filament_color, spools, bare, spool_preset)
     with zipfile.ZipFile(io.BytesIO(data)) as z:
-        listed = plate_objects(z.read("Metadata/model_settings.config"), plate) \
+        listed = plate_objects(z.read("Metadata/model_settings.config"), plate,
+                               z.read("3D/3dmodel.model") if "3D/3dmodel.model" in z.namelist() else b"") \
             if not bare and "Metadata/model_settings.config" in z.namelist() else {}
     out_dir = os.path.join(work, "out")
     load = write_job(work, data, presets, project)
