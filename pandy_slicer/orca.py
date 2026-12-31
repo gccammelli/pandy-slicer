@@ -37,6 +37,8 @@ PROCESS_KEYS = ("print_sequence", "timelapse_type", "curr_bed_type", "enable_pri
 # Never taken from a project.
 BLOCKED = ("post_process", "filename_format", "gcode_substitutions")
 PRESET_META = ("name", "inherits", "from", "instantiation", "setting_id", "type", "include", "renamed_from")
+# What a project says about an object or part that isn't a setting.
+PART_META = re.compile(r"extruder|matrix|part_type|volume_type|modifier|primitive_type|face_count|source_.*|k\d+")
 # OrcaSlicer's class for what it warns about a plate it did slice; any other means it didn't do as asked.
 SLICING_WARNING = "slicing_warning_non_critical"
 # The move in a smooth time-lapse's G-code that ends at exactly the layer's height.
@@ -181,20 +183,28 @@ def object_settings(model_settings: bytes, cfg: dict, known: set) -> set:
     except ET.ParseError:
         raise RuntimeError("Couldn't check the model's per-object settings") from None
     keys = {n.get("key") for n in root.iter() if n.tag.split("}")[-1] == "metadata"}
-    return {k for k in keys if k in cfg and k not in known and k not in PRESET_META}
+    # A setting of one object need not be in the project's settings.
+    own = {m.get("key") for n in root.iter() if n.tag.split("}")[-1] in ("object", "part") for m in n
+           if m.tag.split("}")[-1] == "metadata"}
+    return {k for k in keys if k and k not in known and k not in PRESET_META
+            and (k in cfg or k in own and not PART_META.fullmatch(k))}
 
 
 def unprinted_copies(model: bytes) -> set:
     """(object id, instance number) of the copies the project marks as not to be printed: the instance number is the copy's
     place among its object's build items."""
     seen, found = {}, set()
-    for item in re.findall(rb"<item\b[^>]*>", model):
-        attrs = dict(re.findall(rb'([\w:]+)="([^"]*)"', item))
-        ident = attrs.get(b"objectid", b"").decode("ascii", "replace")
-        number = seen.get(ident, 0)
-        seen[ident] = number + 1
-        if attrs.get(b"printable") == b"0":
-            found.add((ident, str(number)))
+    try:
+        for _, element in ET.iterparse(io.BytesIO(model)):
+            if element.tag.split("}")[-1] == "item":
+                ident = element.get("objectid", "")
+                number = seen.get(ident, 0)
+                seen[ident] = number + 1
+                if element.get("printable") == "0":
+                    found.add((ident, str(number)))
+            element.clear()  # the meshes are large
+    except ET.ParseError:
+        return set()  # nothing is known to be left out on purpose
     return found
 
 
@@ -435,7 +445,7 @@ def slice_project(work: str, data: bytes, plate: int, target: str, filament_type
     if replaced:
         raise RuntimeError(f"{NAME} replaced settings it doesn't understand ({', '.join(replaced)}). Use Bambu Studio for this print.")
     notes += [str(w["text"]).strip()[:500] for w in found if w.get("text")]
-    notes += [p_["warning_message"] for p_ in result.get("sliced_plates") or [] if p_.get("warning_message")]
+    notes += [str(p_["warning_message"]).strip()[:500] for p_ in result.get("sliced_plates") or [] if p_.get("warning_message")]
     with open(out, "rb") as f:
         sliced = f.read()
     check_nothing_left_out(sliced, listed)

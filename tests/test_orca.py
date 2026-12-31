@@ -112,6 +112,15 @@ class Prepare(OrcaCase):
         with self.assertRaisesRegex(RuntimeError, "per-object"):
             self.prepare(self.cfg(), model_settings="<config>")
 
+    def test_a_setting_only_one_object_has_is_named_and_what_isnt_a_setting_is_not(self):
+        settings = ('<config><object id="1"><metadata key="name" value="a"/><metadata key="extruder" value="1"/>'
+                    '<metadata face_count="12"/><part id="2"><metadata key="matrix" value="1"/>'
+                    '<metadata key="source_file" value="a.stl"/><metadata key="circle_compensation_speed" value="9"/>'
+                    '</part></object><plate><metadata key="plater_id" value="1"/></plate></config>')
+        notes = self.prepare(self.cfg(), model_settings=settings)[2]
+        self.assertEqual(1, len(notes))
+        self.assertIn("aren't used: circle compensation speed.", notes[0])
+
     def test_conversion_takes_the_target_printers_own_presets(self):
         cfg = self.cfg(nozzle_temperature=["230"], different_settings_to_system=["", "nozzle_temperature", "retraction_length"])
         (machine, process, filaments), _, notes, _, converted = self.prepare(cfg, P1S)
@@ -165,14 +174,14 @@ class Prepare(OrcaCase):
 
 
 class Slice(OrcaCase):
-    def run_orca(self, objects=1, printed=1, warnings=(), code=0, data=None):
+    def run_orca(self, objects=1, printed=1, warnings=(), code=0, data=None, plate_warning="floating"):
         def fake(cmd, cwd, **kwargs):
             self.cmd = cmd
             out = cmd[cmd.index("--outputdir") + 1]
             os.makedirs(out)
             with open(os.path.join(out, "result.json"), "w") as f:
                 json.dump({"return_code": code, "warnings": None if warnings is None else list(warnings), "error_string": "Bad" if code else "Success.",
-                           "sliced_plates": [{"warning_message": "floating"}]}, f)
+                           "sliced_plates": [{"warning_message": plate_warning}]}, f)
             if not code:
                 with zipfile.ZipFile(os.path.join(out, "sliced.gcode.3mf"), "w") as z:
                     z.writestr("Metadata/plate_1.json", json.dumps({"bbox_objects": [{"name": "a"}] * printed + [{"name": "wipe_tower"}]}))
@@ -345,8 +354,18 @@ class Copies(OrcaCase):
         self.assertEqual({1: 3}, orca.plate_objects(settings, 1))
 
 
+    def test_build_items_are_read_as_xml(self):
+        model = (b"<model xmlns='http://schemas.microsoft.com/3dmanufacturing/core/2015/02'><!-- <item objectid='19'/> -->"
+                 b"<build><item objectid='19'/><item objectid='19' printable='0'/></build></model>")
+        self.assertEqual({("19", "1")}, orca.unprinted_copies(model))
+        self.assertEqual(set(), orca.unprinted_copies(b"<model>"))
+
+
 class Refusals(OrcaCase):
     run_orca = Slice.run_orca
+
+    def test_a_long_plate_warning_is_cut_like_the_others(self):
+        self.assertTrue(all(len(w) <= 500 for w in self.run_orca(plate_warning="x" * 9000)[2]))
 
     def test_a_result_that_doesnt_say_what_it_replaced_is_refused(self):
         with self.assertRaisesRegex(RuntimeError, "didn't say"):
