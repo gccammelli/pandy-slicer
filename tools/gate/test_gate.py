@@ -59,7 +59,7 @@ class RequirementsTest(unittest.TestCase):
                 gate.engine_versions(text)
 
     def test_the_real_dockerfile_can_be_read(self):
-        self.assertIn("bambu", gate.engine_versions((HERE.parents[1] / gate.DOCKERFILE).read_text()))
+        self.assertEqual({"bambu", "orca"}, gate.engine_versions((HERE.parents[1] / gate.DOCKERFILE).read_text()).keys())
 
 
 class GateTest(unittest.TestCase):

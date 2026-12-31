@@ -9,7 +9,7 @@ looks for the proof on GitHub. Missing, damaged or outdated proof refuses. **Unt
 |---|---|
 | Anything | `test`, `image` and `coverage` pass, the branch contains the newest main, every review thread is resolved, it isn't a draft |
 | Anything but a version bump | two reviews by different models with nothing left to fix, and a finished CodeRabbit review, all of the exact commit |
-| Anything but docs | `slice-bambu` passes, and `slice-orca` once the image has OrcaSlicer: the commit's own image is built and slices six small projects with that engine |
+| Anything but docs | `slice-bambu` and `slice-orca` pass: the commit's own image is built, and each engine in it slices six small projects |
 | Work from someone else's account or fork, Dependabot's and the workflows' too | the maintainer's approving review of the exact commit |
 
 A version bump is a change of `version` in `config.yaml`, with `CHANGELOG.md`, and of nothing else. A path the gate doesn't know counts as code (`NOT_IN_APP` in `gate.py`), and so do the workflows and this folder. The gate reads the engines
