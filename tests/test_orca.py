@@ -502,7 +502,9 @@ class Http(unittest.TestCase):
 
     def test_health_lists_both_and_a_missing_slicer_is_refused_without_slicing(self):
         with patch.object(orca, "version", return_value="2.5.5"), patch.object(server, "slice_3mf", return_value=(b"x", {})) as slicing:
-            self.assertEqual(["bambu", "orca"], [e["id"] for e in self.request("GET", "/health")[1]["engines"]])
+            health = self.request("GET", "/health")[1]
+            self.assertEqual(["bambu", "orca"], [e["id"] for e in health["engines"]])
+            self.assertIs(True, health["plain_plates"])
             self.assertEqual(400, self.request("POST", "/slice?engine=prusa", b"PKx")[0])
             slicing.assert_not_called()
             self.assertEqual(200, self.request("POST", "/slice?engine=orca", b"PKx")[0])

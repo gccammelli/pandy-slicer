@@ -1315,7 +1315,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/health":
             if self._authorized():
                 found = engines()
-                self._json(200, {"ok": True, "version": VERSION, **({"engines": found} if len(found) > 1 else {})})
+                # plain_plates: a plain model is sliced for the chosen plate with either slicer. The app offers OrcaSlicer only then.
+                self._json(200, {"ok": True, "version": VERSION, **({"engines": found, "plain_plates": True} if len(found) > 1 else {})})
         elif path == "/settings":
             if self._authorized():
                 self._json(200, {"version": 1, "settings": SETTINGS, "filaments": True})  # filaments: /slice takes them
