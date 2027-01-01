@@ -314,7 +314,7 @@ def main(rules) -> int:
 def merge_problems(rules, last: str, commit: str) -> list:
     """Why the commits on main since [last] can't be released: each must be a pull request that passed the gate. It counts from the
     first commit after the one that brought the gate, and stays so if a later one removes it."""
-    problems, gated = [], False
+    problems, gated = [], bool(git("rev-list", "-1", last, "--", GATE).strip())
     for sha in reversed(git("rev-list", "--first-parent", f"{last}..{commit}").decode().split()):
         gated = gated or GATE in tree(f"{sha}^1")
         if not gated:

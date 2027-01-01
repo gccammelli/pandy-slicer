@@ -257,6 +257,33 @@ class RepositoryTest(unittest.TestCase):
         last = self.commit({"app/a": "3"})
         with mock.patch.object(core, "api", return_value=[]):
             self.assertEqual(2, len(core.merge_problems(RULES, start, last)))
+            self.assertEqual(1, len(core.merge_problems(RULES, last, self.commit({"app/a": "4"}))), "nor in the releases after that one")
+
+    def copied(self):
+        with tempfile.TemporaryDirectory() as out:
+            reviewing.copy_for_review(Path(out))
+            return {str(p.relative_to(out)): p.read_text() for p in Path(out).rglob("*") if p.is_file()}
+
+    def test_a_change_cannot_hide_itself_from_the_reviewers(self):
+        head = self.commit({".gitattributes": "app/a -diff export-ignore\ndocs/a export-subst\n", "app/a": "look at me", "docs/a": "$Format:%an$"})
+        self.assertIn(b"+look at me", reviewing.whole_diff(self.base, head))
+        self.assertEqual(("look at me", "$Format:%an$"), (self.copied()["app/a"], self.copied()["docs/a"]))
+
+    def test_any_link_is_refused(self):
+        for out in ("a", "../..", "/etc"):
+            os.symlink(out, "app/link")
+            self.commit({})
+            with self.subTest(out), self.assertRaisesRegex(SystemExit, "app/link"):
+                self.copied()
+            os.remove("app/link")
+
+    def test_files_that_instruct_agents_stay_out_of_the_copy(self):
+        self.commit({name: "x" for name in ("AGENTS.md", "a/CLAUDE.md", ".claude/x.json", "opencode.json", "a/b.py")})
+        self.assertEqual({"a/b.py", "app/a", "docs/a", "notes/1", "version.txt"}, self.copied().keys())
+
+    def test_a_path_that_leads_out_is_refused(self):
+        with mock.patch.object(gate, "tree", return_value={"../x": core.tree("HEAD")["app/a"]}), self.assertRaisesRegex(SystemExit, "leads out"):
+            self.copied()
 
 
 class ReviewTest(unittest.TestCase):
@@ -316,18 +343,6 @@ class ReviewTest(unittest.TestCase):
         ((command, env),) = calls
         self.assertIn("--standalone", command)
         self.assertEqual("deny", json.loads(env["OPENCODE_CONFIG_CONTENT"])["permission"]["*"])
-
-    def test_files_that_instruct_agents_stay_out_of_the_copy(self):
-        def archive(*_):
-            return subprocess.run(["tar", "-c", "-C", tmp, "."], capture_output=True, check=True).stdout
-
-        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as out:
-            for name in ("AGENTS.md", "a/CLAUDE.md", ".claude/x.json", "opencode.json", "a/b.py"):
-                Path(tmp, name).parent.mkdir(parents=True, exist_ok=True)
-                Path(tmp, name).write_text("x")
-            with mock.patch.object(gate, "git", archive):
-                reviewing.copy_for_review(Path(out))
-            self.assertEqual(["b.py"], [p.name for p in Path(out).rglob("*") if p.is_file()])
 
     def test_comments_name_no_folder_or_private_term(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.multiple(reviewing, ROOT=Path("/home/someone/repo"), PRIVATE_TERMS=Path(tmp) / "terms"), \
