@@ -9,6 +9,7 @@ import threading
 import types
 import unittest
 import zipfile
+from xml.etree import ElementTree as ET
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "pandy_slicer"))
@@ -382,6 +383,94 @@ class Copies(OrcaCase):
         self.assertEqual(set(), orca.unprinted_copies(b"<model>"))
 
 
+class PlainModelPlate(OrcaCase):
+    """The build plate of a plain model decides the bed temperature, so both slicers have to be told it."""
+    CODES = server.BED_TYPE_LABELS
+    MODEL = {"3D/3dmodel.model": "<model/>"}
+
+    def model(self, plate_type=None):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as z:
+            for name, text in self.MODEL.items():
+                z.writestr(name, text)
+            if plate_type:
+                z.writestr("Metadata/model_settings.config", '<config><plate><metadata key="plater_id" value="1"/>'
+                           f'<metadata key="bed_type" value="{plate_type}"/></plate></config>')
+        return buffer.getvalue()
+
+    def told(self, engine, bed_type="auto", plate_type=None):
+        """The plate in the settings the slicer is given."""
+        seen = []
+
+        def bambu(data, *args):
+            seen.append(data)
+            raise RuntimeError("stop")
+
+        def orcaslicer(work, data, *args):
+            seen.append(data)
+            raise RuntimeError("stop")
+
+        profiles = os.path.join(self.home, "bambu")
+        os.makedirs(os.path.join(profiles, "machine"), exist_ok=True)
+        with open(os.path.join(profiles, "machine", "Bambu Lab A1.json"), "w") as f:
+            json.dump({"default_bed_type": "Textured PEI Plate"}, f)
+        with patch.object(server, "BBL", profiles), patch.object(server, "conversion", side_effect=bambu), \
+                patch.object(server.orca, "slice_project", side_effect=orcaslicer), patch.object(server.orca, "presets_dir", return_value=""), \
+                self.assertRaisesRegex(RuntimeError, "stop"):
+            server.slice_3mf(self.model(plate_type), 1, target=A1, bed_type=bed_type, engine=engine)
+        return json.loads(zipfile.ZipFile(io.BytesIO(seen[0])).read("Metadata/project_settings.config")).get("curr_bed_type")
+
+    def test_every_chosen_plate_and_the_usual_one_without_a_choice(self):
+        for engine in ("bambu", "orca"):
+            for code, label in self.CODES.items():
+                self.assertEqual(label, self.told(engine, code), (engine, code))
+            self.assertEqual("Textured PEI Plate", self.told(engine), engine)
+            self.assertIsNone(self.told(engine, plate_type="Cool Plate"), engine)  # the file's own plate stands
+
+    def test_the_printer_name_cannot_reach_other_files(self):
+        profiles = os.path.join(self.home, "bambu")
+        for name, body in (("machine/A.json", "[1]"), ("elsewhere.json", '{"default_bed_type": "Textured PEI Plate"}'),
+                           ("machine/C.json", "{"), ("machine/D.json", '{"default_bed_type": "Nothing Plate"}')):
+            self.write(os.path.join("bambu", name), body)
+        with patch.object(server, "BBL", profiles):
+            for printer in ("../elsewhere", "A", "C", "D"):
+                self.assertEqual((self.model(), ""), server.usual_plate(self.model(), f"{printer} 0.4 nozzle"), printer)
+
+    def test_only_plates_that_name_none_get_the_usual_one(self):
+        self.write("bambu/machine/B.json", '{"default_bed_type": "Textured PEI Plate"}')
+        named = '<metadata key = "bed_type" value="Cool Plate"/>'
+        mixed = f'<config><plate><metadata key="plater_id" value="1"/></plate><plate>{named}</plate></config>'
+        with patch.object(server, "BBL", os.path.join(self.home, "bambu")):
+            for name, body in (("Metadata/model_settings.config", mixed.encode()),
+                               ("metadata/Model_Settings.config", mixed.encode("utf-16"))):
+                data = io.BytesIO()
+                with zipfile.ZipFile(data, "w") as z:
+                    z.writestr(name, body)
+                out, code = server.usual_plate(data.getvalue(), "B 0.4 nozzle")
+                plates = ET.fromstring(zipfile.ZipFile(io.BytesIO(out)).read(name)).findall("plate")
+                self.assertEqual("", code)
+                self.assertEqual([["Textured PEI Plate"], ["Cool Plate"]],
+                                 [[m.get("value") for m in p.findall("metadata") if m.get("key") == "bed_type"] for p in plates])
+            for body, expected in (("<config/>", "textured_plate"), ("<config>", "")):
+                data = io.BytesIO()
+                with zipfile.ZipFile(data, "w") as z:
+                    z.writestr("Metadata/model_settings.config", body)
+                self.assertEqual((data.getvalue(), expected), server.usual_plate(data.getvalue(), "B 0.4 nozzle"), body)
+
+    def test_orcaslicer_takes_the_plate_on_its_command_line(self):
+        def fake(cmd, **kwargs):
+            self.cmd = cmd
+            raise RuntimeError("stop")
+
+        for label in self.CODES.values():
+            work = os.path.join(self.home, f"work{len(os.listdir(self.home))}")
+            os.makedirs(work)
+            data = project({"curr_bed_type": label, "printer_settings_id": "", "print_settings_id": "", "filament_settings_id": []})
+            with patch.object(orca.subprocess, "run", side_effect=fake), self.assertRaisesRegex(RuntimeError, "stop"):
+                orca.slice_project(work, data, 1, A1, "PLA", "", [], True, [], 5, self.spool)
+            self.assertIn(f"--curr-bed-type={label}", self.cmd)
+
+
 class Refusals(OrcaCase):
     run_orca = Slice.run_orca
 
@@ -414,7 +503,9 @@ class Http(unittest.TestCase):
 
     def test_health_lists_both_and_a_missing_slicer_is_refused_without_slicing(self):
         with patch.object(orca, "version", return_value="2.5.5"), patch.object(server, "slice_3mf", return_value=(b"x", {})) as slicing:
-            self.assertEqual(["bambu", "orca"], [e["id"] for e in self.request("GET", "/health")[1]["engines"]])
+            health = self.request("GET", "/health")[1]
+            self.assertEqual(["bambu", "orca"], [e["id"] for e in health["engines"]])
+            self.assertIs(True, health["plain_plates"])
             self.assertEqual(400, self.request("POST", "/slice?engine=prusa", b"PKx")[0])
             slicing.assert_not_called()
             self.assertEqual(200, self.request("POST", "/slice?engine=orca", b"PKx")[0])

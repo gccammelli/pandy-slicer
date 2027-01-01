@@ -52,7 +52,7 @@ Don't expose port 8737 to the internet.
 
 | | |
 |---|---|
-| `GET /health` | `{"ok": true, "version": "<Bambu Studio version>", "engines": [{"id": "bambu", …}, {"id": "orca", …}]}` |
+| `GET /health` | `{"ok": true, "version": "<Bambu Studio version>", "engines": [{"id": "bambu", …}, {"id": "orca", …}], "plain_plates": true}` |
 | `GET /settings` | Versioned list of supported advanced process settings and their allowed values |
 | `POST /slice?plate=1&name=<name>` | body: the 3MF; answers the sliced `.gcode.3mf`, with a JSON summary in `X-Pandy-Result`. Its `warnings` lists what Bambu Studio warned about the plate, such as floating regions without supports; they never make the slice fail |
 | `X-Pandy-Slicer-Settings` | Optional JSON object of selected settings, for example `{"wall_loops":"3","sparse_infill_density":"20"}`. The response confirms them in `applied_settings` after checking the sliced project. |
