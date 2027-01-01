@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- An upload for an H3C or P3C answers with the `ftp:///cache/…` address those printers start a file from.
+
 ## 1.8.1
 
 - A plain model is sliced for the build plate you chose with OrcaSlicer too (it used the High Temp
