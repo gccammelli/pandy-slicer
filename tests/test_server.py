@@ -62,8 +62,8 @@ class SafetyTest(unittest.TestCase):
             with self.subTest(command):
                 server.check_safe(zip_of({"Metadata/plate_1.gcode": gcode(f"G28\n{command}\n")}))
 
-    def test_the_x2d_and_the_p2s_get_an_ftp_address(self):
-        for printer in ("Bambu Lab X2D 0.4 nozzle", "Bambu Lab P2S 0.4 nozzle", "Bambu Lab P2S 0.6 nozzle", "Bambu Lab X2D", "Bambu Lab P2S"):
+    def test_the_x2d_p2s_h3c_and_p3c_get_an_ftp_address(self):
+        for printer in ("Bambu Lab X2D 0.4 nozzle", "Bambu Lab P2S 0.4 nozzle", "Bambu Lab P2S 0.6 nozzle", "Bambu Lab X2D", "Bambu Lab P2S", "Bambu Lab H3C 0.4 nozzle", "Bambu Lab P3C 0.4 nozzle"):
             self.assertEqual("ftp:///cache/Cube.gcode.3mf", server.print_path("cache/Cube.gcode.3mf", printer))
         for printer in ("", "Bambu Lab P1S 0.4 nozzle", "Bambu Lab H2D 0.4 nozzle", "Bambu Lab H2S 0.4 nozzle", "Bambu Lab P2SX 0.4 nozzle", "P2S"):
             self.assertEqual("cache/Cube.gcode.3mf", server.print_path("cache/Cube.gcode.3mf", printer))

@@ -17,7 +17,7 @@ POST /slice?plate=1            body: the .3mf -> the sliced .gcode.3mf (headers 
      X-Pandy-Slicer-Settings   optional JSON object of validated global process overrides
 POST /slice?plate=1&upload=1   same, then puts the file on the printer over FTPS and answers JSON
                                {"path": "cache/<name>.gcode.3mf", "plates": [...], "warnings": [...]}, where the path
-                               is "ftp:///cache/<name>.gcode.3mf" for an X2D or a P2S; the printer's
+                               is "ftp:///cache/<name>.gcode.3mf" for an X2D, P2S, H3C or P3C; the printer's
                                address, serial and access code come in the X-Printer-Ip, X-Printer-Serial and X-Printer-Code headers.
 
 Requests need "Authorization: Bearer <PANDY_SLICER_TOKEN>", except through Home Assistant's ingress, where Home
@@ -1246,9 +1246,10 @@ def upload(ip: str, serial: str, code: str, name: str, data: bytes) -> str:
 def print_path(path: str, printer: str) -> str:
     """The uploaded file's [path] as the print command for [printer] (its preset or its model) needs it. The FTP root of the
     X2D and the P2S is their USB drive: they refuse the file:///sdcard/ address Pandy makes from a bare path (error
-    0500-4002) and take an ftp:/// one, as Home Assistant's Bambu Lab integration sends. Pandy passes a path with "//" on
+    0500-4002) and take an ftp:/// one, as Home Assistant's Bambu Lab integration sends. It sends the H3C and P3C the
+    same (not tried on one). Pandy passes a path with "//" on
     unchanged."""
-    return f"ftp:///{path}" if re.match(r"Bambu Lab (X2D|P2S)(?!\S)", printer) else path
+    return f"ftp:///{path}" if re.match(r"Bambu Lab (X2D|P2S|H3C|P3C)(?!\S)", printer) else path
 
 
 def sliced_for(sliced: bytes) -> str:

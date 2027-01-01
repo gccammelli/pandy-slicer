@@ -148,8 +148,9 @@ class Prepare(OrcaCase):
         self.assertIn("for another printer, so they aren't used: nozzle temperature", notes[0])
 
     def test_missing_printer_or_filament_is_said_and_never_swapped_for_another_material(self):
-        with self.assertRaisesRegex(RuntimeError, "OrcaSlicer has no settings for the Bambu Lab H3C"):
-            self.prepare(self.cfg(), "Bambu Lab H3C 0.4 nozzle")
+        for printer in ("Bambu Lab H3C", "Bambu Lab P3C"):
+            with self.subTest(printer), self.assertRaisesRegex(RuntimeError, f"OrcaSlicer has no settings for the {printer}"):
+                self.prepare(self.cfg(), f"{printer} 0.4 nozzle")
         notes = self.prepare(self.cfg(filament_settings_id=["My PETG"], filament_type=["PETG"]))[2]
         self.assertIn('It uses "Generic PETG"', notes[0])
         with self.assertRaisesRegex(RuntimeError, "OrcaSlicer has no ABS settings"):
