@@ -17,7 +17,7 @@ POST /slice?plate=1            body: the .3mf -> the sliced .gcode.3mf (headers 
      X-Pandy-Slicer-Settings   optional JSON object of validated global process overrides
 POST /slice?plate=1&upload=1   same, then puts the file on the printer over FTPS and answers JSON
                                {"path": "cache/<name>.gcode.3mf", "plates": [...], "warnings": [...]}, where the path
-                               is "ftp:///cache/<name>.gcode.3mf" for an X2D or a P2S; the printer's
+                               is "ftp:///cache/<name>.gcode.3mf" for an X2D, P2S, H3C or P3C; the printer's
                                address, serial and access code come in the X-Printer-Ip, X-Printer-Serial and X-Printer-Code headers.
 
 Requests need "Authorization: Bearer <PANDY_SLICER_TOKEN>", except through Home Assistant's ingress, where Home
@@ -754,9 +754,48 @@ def bare_model(data: bytes) -> bool:
     return "Metadata/project_settings.config" not in zipfile.ZipFile(io.BytesIO(data)).namelist()
 
 
+def usual_plate(data: bytes, target: str):
+    """For a plain model whose plate nobody chose: the slicers would take the Cool Plate or the High Temp Plate instead of
+    [target]'s usual one. Returns (data, &bed_type= code). The file's own choice stays: plates that name none get the usual
+    one written in, and the code is "" unless the file has no plates at all (or the profiles don't say)."""
+    path = preset_path(os.path.join(BBL, "machine"), target.rsplit(" ", 2)[0])  # the name is the request's
+    if not path:
+        return data, ""
+    try:
+        with open(path, encoding="utf-8") as f:
+            profile = json.load(f)
+    except (OSError, ValueError):
+        return data, ""
+    usual = profile.get("default_bed_type") if isinstance(profile, dict) else None
+    code = next((code for code, label in BED_TYPE_LABELS.items() if label == usual), "")
+    if not code:
+        return data, ""
+    z = zipfile.ZipFile(io.BytesIO(data))
+    name = next((n for n in z.namelist() if n.lower() == "metadata/model_settings.config"), None)
+    if not name:
+        return data, code
+    try:
+        root = ET.fromstring(z.read(name))
+    except (ET.ParseError, LookupError, ValueError):
+        return data, ""  # the slicer says what's wrong with it
+    plates = root.findall("plate")
+    if not plates:
+        return data, code
+    unnamed = [p for p in plates if not any(m.get("key") in ("bed_type", "curr_bed_type") for m in p.findall("metadata"))]
+    if not unnamed:
+        return data, ""
+    for block in unnamed:
+        ET.SubElement(block, "metadata", key="bed_type", value=usual)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as result:
+        for info in z.infolist():
+            result.writestr(info, ET.tostring(root, encoding="UTF-8", xml_declaration=True) if info.filename == name else z.read(info.filename))
+    return out.getvalue(), ""
+
+
 def as_project(data: bytes, bed_type: str = "auto") -> bytes:
     """Gives a bare model empty project settings, so the printer preset chosen with &printer= supplies every setting
-    (process, filament, G-codes), and the build plate chosen with &bed_type= (else the printer's default); without a
+    (process, filament, G-codes), and the build plate chosen with &bed_type= (see [usual_plate] without one); without a
     printer preset the result fails [check_safe]."""
     cfg = {"printer_settings_id": "", "print_settings_id": "", "filament_settings_id": []}
     if (bed_type or "").lower() in BED_TYPE_LABELS:
@@ -979,7 +1018,10 @@ def slice_3mf(data: bytes, plate: int, target: str = "", bed_type: str = "auto",
     if bare:
         if not target:
             raise RuntimeError("Choose a printer to slice a plain model for")
-        data = as_project(data, bed_type)
+        chosen = bed_type
+        if (bed_type or "").lower() not in BED_TYPE_LABELS:
+            data, chosen = usual_plate(data, target)
+        data = as_project(data, chosen)
     work = tempfile.mkdtemp(prefix="pandy-")
     try:
         src = os.path.join(work, "model.3mf")
@@ -1204,9 +1246,10 @@ def upload(ip: str, serial: str, code: str, name: str, data: bytes) -> str:
 def print_path(path: str, printer: str) -> str:
     """The uploaded file's [path] as the print command for [printer] (its preset or its model) needs it. The FTP root of the
     X2D and the P2S is their USB drive: they refuse the file:///sdcard/ address Pandy makes from a bare path (error
-    0500-4002) and take an ftp:/// one, as Home Assistant's Bambu Lab integration sends. Pandy passes a path with "//" on
+    0500-4002) and take an ftp:/// one, as Home Assistant's Bambu Lab integration sends. It sends the H3C and P3C the
+    same (not tried on one). Pandy passes a path with "//" on
     unchanged."""
-    return f"ftp:///{path}" if re.match(r"Bambu Lab (X2D|P2S)(?!\S)", printer) else path
+    return f"ftp:///{path}" if re.match(r"Bambu Lab (X2D|P2S|H3C|P3C)(?!\S)", printer) else path
 
 
 def sliced_for(sliced: bytes) -> str:
@@ -1273,7 +1316,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/health":
             if self._authorized():
                 found = engines()
-                self._json(200, {"ok": True, "version": VERSION, **({"engines": found} if len(found) > 1 else {})})
+                # plain_plates: a plain model is sliced for the chosen plate with either slicer. The app offers OrcaSlicer only then.
+                self._json(200, {"ok": True, "version": VERSION, **({"engines": found, "plain_plates": True} if len(found) > 1 else {})})
         elif path == "/settings":
             if self._authorized():
                 self._json(200, {"version": 1, "settings": SETTINGS, "filaments": True})  # filaments: /slice takes them

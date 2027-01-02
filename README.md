@@ -52,14 +52,14 @@ Don't expose port 8737 to the internet.
 
 | | |
 |---|---|
-| `GET /health` | `{"ok": true, "version": "<Bambu Studio version>", "engines": [{"id": "bambu", …}, {"id": "orca", …}]}` |
+| `GET /health` | `{"ok": true, "version": "<Bambu Studio version>", "engines": [{"id": "bambu", …}, {"id": "orca", …}], "plain_plates": true}` |
 | `GET /settings` | Versioned list of supported advanced process settings and their allowed values |
 | `POST /slice?plate=1&name=<name>` | body: the 3MF; answers the sliced `.gcode.3mf`, with a JSON summary in `X-Pandy-Result`. Its `warnings` lists what Bambu Studio warned about the plate, such as floating regions without supports; they never make the slice fail |
 | `X-Pandy-Slicer-Settings` | Optional JSON object of selected settings, for example `{"wall_loops":"3","sparse_infill_density":"20"}`. The response confirms them in `applied_settings` after checking the sliced project. |
 | `&engine=orca` | slice with OrcaSlicer instead of Bambu Studio (see [OrcaSlicer](#orcaslicer)). The response's `engine` names the slicer that did it; a slicer that isn't there is refused |
 | `&filaments=<JSON list>` | the spools to print a project with, where they differ from its filaments: one entry per project filament, `null` to keep it, for example `[null,{"type":"PETG","id":"GFG99","color":"#FFFFFF"}]`. Each is sliced with Bambu Studio's settings for that filament ID on that printer, or for the material when the ID isn't Bambu's. The response names the presets in `applied_filaments`; a material without settings for the printer is refused. `GET /settings` answers `"filaments": true` when this is supported |
 | `&printer=<preset>` | re-target to that Bambu printer preset first, e.g. `Bambu Lab X1 Carbon 0.4 nozzle` |
-| `&upload=1` | also put it on the printer: headers `X-Printer-Ip`, `X-Printer-Serial`, `X-Printer-Code`; answers `{"path": "cache/<name>.gcode.3mf", "plates": […]}`; for an X2D or a P2S the path is `ftp:///cache/<name>.gcode.3mf`, the only address they start a file from. Only through Home Assistant's ingress, so the access code never travels in plain HTTP; directly, download the sliced file and send it to the printer yourself |
+| `&upload=1` | also put it on the printer: headers `X-Printer-Ip`, `X-Printer-Serial`, `X-Printer-Code`; answers `{"path": "cache/<name>.gcode.3mf", "plates": […]}`; for an X2D, P2S, H3C or P3C the path is `ftp:///cache/<name>.gcode.3mf`, the only address they start a file from. Only through Home Assistant's ingress, so the access code never travels in plain HTTP; directly, download the sliced file and send it to the printer yourself |
 
 Send `Authorization: Bearer <token>` (not needed through Home Assistant's ingress, which checks who is asking itself).
 One slice at a time. The slicer always uses Bambu's own printer G-code (start, end, filament change) for the
