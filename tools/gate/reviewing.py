@@ -139,12 +139,20 @@ REVIEWER = {"permission": {"*": "deny", "read": "allow", "grep": "allow", "glob"
 
 
 NO_ATTRIBUTES = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # git's empty tree
+BINARY = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".ttf", ".otf", ".jar", ".zip", ".3mf", ".stl", ".gz")  # not text to begin with
 INSTRUCTIONS = r"(^|/)(\.opencode|\.claude|\.agents|\.gemini|opencode\.jsonc?|(AGENTS|CLAUDE|CONTEXT|GEMINI)(\.\w+)?\.md)(/|$)"
 
 
 def whole_diff(base: str, head: str) -> bytes:
-    """Without the .gitattributes of the change: "*.py -diff" would show a reviewer "Binary files differ" and no more."""
-    return gate.git(f"--attr-source={NO_ATTRIBUTES}", "diff", base, head, "--", ".", *(f":(exclude){g}" for g in gate.GENERATED))
+    """Without the .gitattributes of the change: "*.py -diff" would show a reviewer "Binary files differ" and no more. One zero byte
+    in a file does the same, so there is no review of a change that has one where none belongs."""
+    def diff(*how):
+        return gate.git(f"--attr-source={NO_ATTRIBUTES}", "diff", *how, base, head, "--", ".", *(f":(exclude){g}" for g in gate.GENERATED))
+
+    unseen = [line.split("\t", 2)[2] for line in diff("--numstat", "--no-renames", "-z").decode(errors="replace").split("\0") if line.startswith("-\t-\t")]
+    if unseen := [path for path in unseen if not path.lower().endswith(BINARY)]:
+        raise SystemExit(f"git takes these files for binary, so a reviewer wouldn't see what changed in them: {', '.join(unseen[:5])}")
+    return diff()
 
 
 def copy_for_review(target: Path):
@@ -154,11 +162,11 @@ def copy_for_review(target: Path):
     root = Path(target).resolve()
     for path, meta in gate.tree("HEAD").items():
         mode, blob = meta.split(" ")
-        if mode == "160000" or re.search(INSTRUCTIONS, path, re.I):  # a submodule holds another repository's commit
-            continue
         file = root / path
         if mode == "120000" or not file.resolve().is_relative_to(root):
             raise SystemExit(f"{path} is a link or leads out of the copy for the reviewers, so there is no review")
+        if mode == "160000" or re.search(INSTRUCTIONS, path, re.I):  # a submodule holds another repository's commit
+            continue
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(gate.git("cat-file", "blob", blob))
 

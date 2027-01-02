@@ -35,6 +35,9 @@ gets its own findings back along with the answers. A pass that didn't judge them
 record as a comment. For someone else's pull request, read the change first, then run main's copy of the tools on it with `PANDY_CHECKOUT=<folder>`:
 they refuse until the maintainer has approved that commit.
 
+A change can't hide from its reviewers: the diff is made without the change's own `.gitattributes`, and the copy holds every file exactly as it was
+committed. A change with a link in it, or with a zero byte in a text file, gets no review. This needs git 2.41 or newer.
+
 ## The engine test
 
 `slice_fixtures.py` runs in the Build workflow, once for each engine. It starts the image as Home Assistant does, but without any network,

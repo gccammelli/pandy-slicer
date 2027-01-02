@@ -270,12 +270,21 @@ class RepositoryTest(unittest.TestCase):
         self.assertEqual(("look at me", "$Format:%an$"), (self.copied()["app/a"], self.copied()["docs/a"]))
 
     def test_any_link_is_refused(self):
-        for out in ("a", "../..", "/etc"):
-            os.symlink(out, "app/link")
+        for name, out in (("app/link", "a"), ("app/link", "../.."), ("app/link", "/etc"), ("app/CLAUDE.md", "a")):
+            os.symlink(out, name)
             self.commit({})
-            with self.subTest(out), self.assertRaisesRegex(SystemExit, "app/link"):
+            with self.subTest(name, out=out), self.assertRaisesRegex(SystemExit, name):
                 self.copied()
-            os.remove("app/link")
+            os.remove(name)
+
+    def test_a_zero_byte_cannot_hide_a_change(self):
+        picture = self.commit({"docs/x.png": "\0"})
+        self.assertIn(b"Binary files", reviewing.whole_diff(self.base, picture))
+        head = self.commit({"app/a": "look at me\0"})
+        with self.assertRaisesRegex(SystemExit, "app/a"):
+            reviewing.whole_diff(picture, head)
+        with self.assertRaisesRegex(SystemExit, "app/a"):
+            reviewing.whole_diff(head, self.commit({"app/a": None}))
 
     def test_files_that_instruct_agents_stay_out_of_the_copy(self):
         self.commit({name: "x" for name in ("AGENTS.md", "a/CLAUDE.md", ".claude/x.json", "opencode.json", "a/b.py")})
