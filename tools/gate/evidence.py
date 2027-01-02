@@ -2,6 +2,7 @@
 """Runs the checks a pull request needs and posts what they gave, for the merge gate to judge (tools/gate/README.md).
 
   evidence.py status PR                             what the gate would say now
+  evidence.py ready  PR COMMIT                      every condition of merging that commit, one line each; fails if one is missing
   evidence.py review PR [--model M] [--answers F]   ask the reviewers; F answers their earlier findings
   evidence.py same                                  whether the shared files are the same in all three repositories
 

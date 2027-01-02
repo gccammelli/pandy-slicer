@@ -29,11 +29,15 @@ In a clean checkout of the pull request's newest commit:
 
     python3 tools/gate/evidence.py review PR [--answers FILE]    # answer wrong findings; the reviewer decides
     python3 tools/gate/evidence.py status PR                     # what is still missing
+    python3 tools/gate/evidence.py ready PR COMMIT               # right before the merge: every condition of exactly this commit, one line each
 
 `review` asks two or more models through OpenCode, which can only read a copy of the committed files. A reviewer that is asked again about the same commit
 gets its own findings back along with the answers. A pass that didn't judge them doesn't count, so nobody can ask until the answer suits them. Each posts a
 record as a comment. For someone else's pull request, read the change first, then run main's copy of the tools on it with `PANDY_CHECKOUT=<folder>`:
 they refuse until the maintainer has approved that commit.
+
+Run `ready` with the whole SHA right before a merge. It reads everything from GitHub anew and fails if anything is missing. Then merge with a command of its
+own, not chained to another one, so that it is seen and judged by itself: `gh pr merge PR --squash --match-head-commit COMMIT`.
 
 A change can't hide from its reviewers: the diff is made without the change's own `.gitattributes`, and the copy holds every file exactly as it was
 committed. A change with a link in it, or with a zero byte in a text file, gets no review. This needs git 2.41 or newer.

@@ -295,6 +295,40 @@ class RepositoryTest(unittest.TestCase):
             self.copied()
 
 
+class ReadyTest(unittest.TestCase):
+    """evidence.py ready: a line for each condition, and no yes that judge() would refuse."""
+
+    def report(self, commit=HEAD, required=("tests",), statuses=(), engines=(), **change):
+        said = {"pr": {**PR, "state": "open"}, "need": NEED, "behind": False, "unresolved": 0, "checks": [TESTS, CHECK], "reviews": [],
+                "comments": [RABBIT, *(comment(r, i + 2) for i, r in enumerate(GOOD))], **change}
+        rules = types.SimpleNamespace(**{**vars(RULES), "engine_report": lambda said, found: list(engines), "engine_problems": lambda *_: [p for e in engines for p in e[1]]})
+        return core.report(rules, said, commit, list(required), list(statuses))
+
+    def refused(self, **change):
+        return [text for ok, text in self.report(**change) if not ok]
+
+    def test_everything_there_is_a_yes_on_every_line(self):
+        lines = self.report(engines=[("OrcaSlicer", [], "passed: plate")])
+        self.assertTrue(all(ok for ok, _ in lines), lines)
+        for part in (HEAD, "check tests: success", "passed by one, two", "CodeRabbit: completed", "OrcaSlicer: passed: plate", "threads: none open", "pull request: open"):
+            self.assertEqual(1, sum(part in text for _, text in lines), part)
+
+    def test_each_missing_piece_has_its_line(self):
+        skipped = {**CHECK, "output": {"summary": "Review skipped: rate limited"}}
+        for part, change in {"commit:": {"commit": OLD}, "check tests:": {"checks": [CHECK]}, "model reviews:": {"comments": [RABBIT]}, "CodeRabbit:": {"checks": [TESTS, skipped]},
+                             "2 still open": {"unresolved": 2}, "newest main": {"behind": True}, "draft": {"pr": {**PR, "state": "open", "draft": True}},
+                             "isn't open": {"pr": {**PR, "state": "closed"}}, "OrcaSlicer: plate failed": {"engines": [("OrcaSlicer", ["plate failed"], "")]},
+                             "required check other:": {"required": ["other"]}, "required check merge-gate:": {"required": ["merge-gate"], "statuses": [{"context": "merge-gate", "state": "failure", "created_at": "1"}]}}.items():
+            with self.subTest(part):
+                refused = self.refused(**change)
+                self.assertEqual(1, len(refused), refused)
+                self.assertIn(part, refused[0])
+
+    def test_what_has_no_line_of_its_own_is_refused_as_well(self):
+        pr = {**PR, "state": "open", "user": {"login": "someone"}}
+        self.assertIn("approving review", self.refused(pr=pr)[0])
+
+
 class ReviewTest(unittest.TestCase):
     def test_a_verdict_is_one_line_with_the_right_name(self):
         good = 'VERDICT-n1 {"findings": []}'

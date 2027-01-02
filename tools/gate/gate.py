@@ -63,5 +63,17 @@ def engine_problems(_pr: dict, _need: dict, _found: list) -> list:
     return []
 
 
+def engine_report(said: dict, _found: list) -> list:
+    """(name, problems, what was read) of each engine's slices in the Build workflow, for evidence.py ready."""
+    lines = []
+    for engine, name in (("bambu", "Bambu Studio"), ("orca", "OrcaSlicer")):
+        check = f"slice-{engine}"
+        if check in said["need"]["checks"]:
+            lines.append((name, core.ci_problems(said["checks"], [check], said["pr"]["head"]["sha"]), f"its test slices passed ({check})"))
+        else:
+            lines.append((name, [], "not needed, nothing in the image changes or the image doesn't have it"))
+    return lines
+
+
 if __name__ == "__main__":
     sys.exit(core.main(sys.modules[__name__]))

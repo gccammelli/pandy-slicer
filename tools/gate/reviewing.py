@@ -251,6 +251,16 @@ def status(args):
     raise SystemExit(1 if problems else 0)
 
 
+def ready(args):
+    """One line for each condition, of exactly the commit that is about to be merged."""
+    if not re.fullmatch("[0-9a-f]{40}", args.commit):
+        raise SystemExit("Give the whole SHA of the commit that is to be merged.")
+    lines = gate.report(gate, gate.gather(gate, gate.REPO, args.number), args.commit, gate.required_checks(gate.REPO), gate.pages(f"repos/{gate.REPO}/commits/{args.commit}/statuses"))
+    good = all(ok for ok, _ in lines)
+    print("\n".join(f"{'yes' if ok else 'NO '}  {text}" for ok, text in lines) + f"\n{'May be merged' if good else 'NOT ready'}: #{args.number} at {args.commit}")
+    raise SystemExit(0 if good else 1)
+
+
 def same(_):
     """Whether the shared files here are the ones on main in all three repositories."""
     differs = False
@@ -264,14 +274,15 @@ def same(_):
 
 
 def main(description: str, own=None, options=None):
-    """[own]: this repository's commands besides review, status and same; [options] adds a command's arguments to its parser."""
+    """[own]: this repository's commands besides review, status, ready and same; [options] adds a command's arguments to its parser."""
     parser = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
-    commands = {"status": status, "review": review, "same": same, **(own or {})}
+    commands = {"status": status, "ready": ready, "review": review, "same": same, **(own or {})}
     made = {name: sub.add_parser(name) for name in commands}
     for name, p in made.items():
         if name != "same":
             p.add_argument("number", type=int)
+    made["ready"].add_argument("commit")
     made["review"].add_argument("--model", action="append", choices=MODELS + gate.OTHER_MODELS)
     made["review"].add_argument("--answers", type=os.path.abspath)  # from here, not from the checkout under review
     if options:

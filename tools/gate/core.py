@@ -263,7 +263,8 @@ def unresolved_threads(repo: str, number: int) -> int:
         after = ("-f", f"after={threads['pageInfo']['endCursor']}")
 
 
-def evaluate(rules, repo: str, number: int) -> tuple:
+def gather(rules, repo: str, number: int) -> dict:
+    """Everything GitHub says about a pull request that judge() goes by, read now."""
     pr = api(f"repos/{repo}/pulls/{number}")
     head = pr["head"]["sha"]
     for other in pages(f"repos/{repo}/pulls?state=open&base=main"):
@@ -272,10 +273,57 @@ def evaluate(rules, repo: str, number: int) -> tuple:
     main = f"origin/{pr['base']['ref']}"
     git("fetch", "-q", "origin", f"refs/pull/{number}/head", f"+refs/heads/{pr['base']['ref']}:refs/remotes/{main}")
     base = git("merge-base", head, main).decode().strip()
-    need = rules.requirements(base, head)
-    problems = judge(rules, pr, need, base != git("rev-parse", main).decode().strip(), unresolved_threads(repo, number), pages(f"repos/{repo}/issues/{number}/comments"),
-                     check_runs(repo, head), pages(f"repos/{repo}/pulls/{number}/reviews"))
-    return head, need, problems
+    return {"pr": pr, "need": rules.requirements(base, head), "behind": base != git("rev-parse", main).decode().strip(), "unresolved": unresolved_threads(repo, number),
+            "comments": pages(f"repos/{repo}/issues/{number}/comments"), "checks": check_runs(repo, head), "reviews": pages(f"repos/{repo}/pulls/{number}/reviews")}
+
+
+def evaluate(rules, repo: str, number: int) -> tuple:
+    said = gather(rules, repo, number)
+    return said["pr"]["head"]["sha"], said["need"], judge(rules, **said)
+
+
+def report(rules, said: dict, commit: str, required: list, statuses: list) -> list:
+    """(whether it holds, what was read) for each condition of merging exactly [commit]. [required]: the checks main's rules ask for;
+    [statuses]: those of the commit. Whatever judge() refuses is in it, also what has no line of its own."""
+    pr, need, head = said["pr"], said["need"], said["pr"]["head"]["sha"]
+    lines, known = [(head == commit, f"commit: the pull request is at {head}" + ("" if head == commit else f", not at {commit}"))], []
+
+    def line(name, problems, good):
+        known.extend(problems)
+        lines.append((not problems, f"{name}: {'; '.join(problems) or good}"))
+
+    def run(name):
+        newest = max((c for c in said["checks"] if c["name"] == name and c["app"]["id"] == ACTIONS_APP and c["head_sha"] == head), key=lambda c: c["started_at"] or "")
+        return f"{newest['conclusion']}, finished {newest['completed_at']}"
+
+    for name in need["checks"]:
+        problems = ci_problems(said["checks"], [name], head)
+        line(f"check {name}", problems, problems or run(name))
+    for name in sorted(set(required) - set(need["checks"])):
+        newest = max((s for s in statuses if s["context"] == name), key=lambda s: s["created_at"], default=None)
+        problems = ci_problems(said["checks"], [name], head) if not newest else [] if newest["state"] == "success" else [f"it is at {newest['state']}"]
+        line(f"required check {name}", problems, newest["state"] if newest else problems or run(name))
+    found = records(said["comments"])
+    if need["reviews"]:
+        problems = review_problems(found, head)
+        models = sorted({same_model(r.get("model")) for r in found if r["kind"] == "review" and r["commit"] == head and r.get("passed") is True})
+        line("model reviews", problems, f"passed by {', '.join(models)}")
+        line("CodeRabbit", coderabbit_problems(said["checks"], said["comments"], said["reviews"], head), "completed a review of this commit")
+    else:
+        lines.append((True, "model reviews and CodeRabbit: not needed, this only raises the version"))
+    for name, problems, good in rules.engine_report(said, found):
+        line(name, problems, good)
+    line("review threads", [f"{said['unresolved']} still open"] if said["unresolved"] else [], "none open")
+    if said["unresolved"]:
+        known += [p for p in judge(rules, **said) if "review thread" in p]
+    closed = [] if pr["state"] == "open" and pr["base"]["ref"] == "main" else ["it isn't open into main"]
+    line("pull request", closed + [p for p in judge(rules, **said) if p not in known], "open, not a draft, contains the newest main")
+    return lines
+
+
+def required_checks(repo: str) -> list:
+    """What main's rules on GitHub ask for."""
+    return [c["context"] for rule in pages(f"repos/{repo}/rules/branches/main") if rule["type"] == "required_status_checks" for c in rule["parameters"]["required_status_checks"]]
 
 
 def verdicts(repo: str, commit: str) -> list:
