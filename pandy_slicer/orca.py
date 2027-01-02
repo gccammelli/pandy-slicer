@@ -190,6 +190,16 @@ def object_settings(model_settings: bytes, cfg: dict, known: set) -> set:
             and (k in cfg or k in own and not PART_META.fullmatch(k))}
 
 
+def range_settings(ranges: bytes, known: set) -> set:
+    """Settings given to height ranges that OrcaSlicer hasn't got: it drops them without a word."""
+    try:
+        root = ET.fromstring(ranges)
+    except ET.ParseError:
+        raise RuntimeError("Couldn't check the model's per-layer settings") from None
+    keys = {n.get("opt_key") for n in root.iter()}
+    return {k for k in keys if k and k != "extruder" and k not in known}
+
+
 def unprinted_copies(model: bytes) -> set:
     """(object id, instance number) of the copies the project marks as not to be printed: the instance number is the copy's
     place among its object's build items."""
@@ -236,6 +246,7 @@ def prepare(data: bytes, target: str, filament_type: str, filament_color: str, s
         cfg = json.loads(z.read("Metadata/project_settings.config"))
         names = z.namelist()
         model_settings = z.read("Metadata/model_settings.config") if "Metadata/model_settings.config" in names else b""
+        ranges = z.read("Metadata/layer_config_ranges.xml") if "Metadata/layer_config_ranges.xml" in names else b""
     if not isinstance(cfg, dict):
         raise RuntimeError("Couldn't read the project's settings")
     known = known_settings()
@@ -325,6 +336,8 @@ def prepare(data: bytes, target: str, filament_type: str, filament_color: str, s
         notes.insert(0, f"The project doesn't say which settings its designer changed, so {NAME}'s own are used.")
     if model_settings:
         unused |= object_settings(model_settings, cfg, known)
+    if ranges:
+        unused |= range_settings(ranges, known)
     if unused:
         notes.insert(0, f"{NAME} doesn't have these of the designer's settings, so they aren't used: "
                         f"{', '.join(sorted(k.replace('_', ' ') for k in unused))}.")
@@ -335,15 +348,16 @@ def prepare(data: bytes, target: str, filament_type: str, filament_color: str, s
     machine = smooth_timelapse_move(machine, process)
 
     project = {k: cfg[k] for k in PROJECT_KEYS if k in cfg}
-    if spools and count > 1:
+    if spools:
         before = cfg.get("filament_colour") or []
         after = [p.get("filament_colour", [""])[0] for p in chosen]
         if [str(c)[:7].upper() for c in before] != [c[:7].upper() for c in after] \
                 or any(spool and not same_filament(cfg, i, spool) for i, spool in enumerate(spools)):
             # The designer's purge volumes are for those very filaments and colours: without them OrcaSlicer works them out.
             project["filament_colour"] = after
-            project.pop("flush_volumes_matrix", None)
-            project.pop("flush_volumes_vector", None)
+            if count > 1:  # a single filament has no purge between filaments to work out again
+                project.pop("flush_volumes_matrix", None)
+                project.pop("flush_volumes_vector", None)
 
     machine = {**machine, "type": "machine", "name": "pandy printer", "from": "User", "inherits": name,
                "printer_settings_id": "pandy printer"}

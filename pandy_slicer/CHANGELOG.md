@@ -1,8 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.8.2
 
-- An upload for an H3C or P3C answers with the `ftp:///cache/…` address those printers start a file from.
+- An upload for an H3C or P3C now answers with an `ftp:///cache/…` address, as Home Assistant's Bambu Lab integration
+  uses for these printers. Not tried on a real H3C or P3C.
+- With OrcaSlicer, a print with one filament sliced for another spool takes that spool's colour (the file kept the
+  project's).
+- With OrcaSlicer, settings on height ranges that it doesn't have are now listed as a warning.
 
 ## 1.8.1
 

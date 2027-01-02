@@ -122,6 +122,21 @@ class Prepare(OrcaCase):
         self.assertEqual(1, len(notes))
         self.assertIn("aren't used: circle compensation speed.", notes[0])
 
+    def test_height_range_settings_orcaslicer_lacks_are_named(self):
+        def prepare(ranges):
+            buf = io.BytesIO(project(self.cfg()))
+            with zipfile.ZipFile(buf, "a") as z:
+                z.writestr("Metadata/layer_config_ranges.xml", ranges)
+            return orca.prepare(buf.getvalue(), "", "", "", [], False, self.spool)[2]
+
+        notes = prepare('<objects><object id="1"><range min_z="0" max_z="1"><option opt_key="extruder">0</option>'
+                        '<option opt_key="layer_height">0.2</option><option opt_key="circle_compensation_speed">9</option>'
+                        '</range></object></objects>')
+        self.assertEqual(1, len(notes))
+        self.assertIn("aren't used: circle compensation speed.", notes[0])
+        with self.assertRaisesRegex(RuntimeError, "per-layer"):
+            prepare("<objects>")
+
     def test_conversion_takes_the_target_printers_own_presets(self):
         cfg = self.cfg(nozzle_temperature=["230"], different_settings_to_system=["", "nozzle_temperature", "retraction_length"])
         (machine, process, filaments), _, notes, _, converted = self.prepare(cfg, P1S)
@@ -332,6 +347,13 @@ class Disclosed(OrcaCase):
         self.preset("filament", "Bambu PLA Basic @BBL X1C", {"instantiation": "true", "compatible_printers": [A1], "filament_type": ["PLA"]})
         filaments = self.prepare(self.cfg(filament_settings_id=[]), P1S)[0][2]
         self.assertEqual("Bambu PLA Basic @BBL P1S", filaments[0]["inherits"])
+
+    def test_the_only_filament_takes_the_chosen_spools_colour(self):
+        cfg = self.cfg(filament_colour=["#BECF00"], flush_volumes_matrix=["0"])
+        petg = {"type": "PETG", "id": "GFG99", "color": "#FF0000"}
+        kept = self.prepare(cfg, spools=[petg])[1]
+        self.assertEqual(["#FF0000"], kept["filament_colour"])
+        self.assertIn("flush_volumes_matrix", kept)
 
     def test_a_colour_with_alpha_is_kept_beside_a_replaced_spool(self):
         cfg = self.cfg(filament_settings_id=[PLA, PLA], filament_type=["PLA", "PLA"], filament_colour=["#FF0000FF", "#0000FFFF"])
