@@ -13,10 +13,11 @@ reviews:
       - "dependabot[bot]"
       - dependabot
       - "github-actions[bot]"
-  # Nothing is posted on a skipped pull request, and CodeRabbit never gates a merge.
+  # Nothing is posted on a skipped pull request but the check, which says whether a review was finished: the merge gate reads it
+  # (tools/gate/README.md).
   review_status: false
   review_progress: false
-  commit_status: false
+  commit_status: true
   fail_commit_status: false
   # The description and title stay as the author wrote them.
   high_level_summary: false
